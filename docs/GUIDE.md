@@ -54,6 +54,7 @@ Choose English, Dutch or Portuguese from the sidebar. Under **Settings → Curre
 |---|---|
 | An old link gives a 404 | Use [Releases](https://github.com/SemHiel2003/fm27-trainer/releases) and expand Assets. Check the package version in the sidebar. |
 | No manager or calendar | Load the save fully, select the right manager and confirm you control that team's training. An unemployed manager has no calendar. Report the game date if only one save fails. |
+| I clicked Maximise tactical understanding by mistake | Pause FM. Turn off **Squad → Keep at 100%** and automatic training. If that was your last change and you haven't continued, use **Club → Undo** in the same session and check the result before saving. Undo acts on the last trainer change across all tabs. If you have played on or changed sessions, load a backup from before the edit. |
 | Training looks frozen | Wait until FM has finished processing. Preview again after a team or fixture change. If the date is uncertain, the trainer blocks writes. |
 | FM exits on Mac | Try launching FM from Steam alone. If that works, quit it, reopen the latest trainer and use Start FM with module. Check `launch.log` and the macOS crash report if it happens again. |
 | Missing gauges | Keep the entire Breakdown visible, including the labels and bars. On Windows install the OCR language for your FM interface. If the Mac reader falls back to English, try an English Breakdown or restart the app to retry the full reader. On Linux check the Tesseract language data. Use a full-resolution PNG. |
