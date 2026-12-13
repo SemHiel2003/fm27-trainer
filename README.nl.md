@@ -56,7 +56,7 @@ in FM's trainingskalender, week na week.
   passen. De scores zijn een eigen inschatting van de app; er verandert niets in FM. Live nagekeken op de Mac, op
   Windows tot nu toe alleen in simulatie.
 - **Planning en export.** Week- en seizoensplan als HTML (printbaar), CSV en JSON, ook zonder module.
-- **Nederlands en Engels.** Volgt de taal van je systeem; wisselen kan altijd in de zijbalk.
+- **Nederlands, Engels en [Portugees](README.pt.md).** Volgt de taal van je systeem; wisselen kan altijd in de zijbalk.
 
 ## Installeren
 
@@ -91,7 +91,7 @@ trainingen beschikbaar. Zie ook de [handleiding](docs/GUIDE.md).
 - **Leesmodus op nieuwe builds.** Op een niet-geteste build (na een FM-patch, tot de nieuwe indeling is gecontroleerd)
   staat de app op alleen lezen, tot je aanpassen zelf toestaat in Instellingen.
 - **Ongedaan maken** voor elke wijziging en **Backup saves** met één klik.
-- Er gaat niets van je computer af: geen account, geen telemetrie.
+- Geen account of telemetrie. Alleen **Online bijwerken** vraagt wisselkoersen op bij frankfurter.dev of open.er-api.com. Spelgegevens blijven lokaal.
 
 ## Zelf bouwen
 
