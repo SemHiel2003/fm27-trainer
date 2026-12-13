@@ -9,20 +9,20 @@ use std::sync::Arc;
 pub use egui_phosphor::regular as icon;
 
 // ---- kleuren ------------------------------------------------------------------
-pub const BG: Color32 = Color32::from_rgb(9, 10, 14);
-pub const SIDEBAR: Color32 = Color32::from_rgb(12, 13, 18);
-pub const SURFACE: Color32 = Color32::from_rgb(18, 20, 27);
-pub const SURFACE2: Color32 = Color32::from_rgb(27, 30, 40);
-pub const HOVER: Color32 = Color32::from_rgb(36, 40, 53);
-pub const BORDER: Color32 = Color32::from_rgb(32, 36, 47);
-pub const TRACK: Color32 = Color32::from_rgb(31, 35, 46);
+pub const BG: Color32 = Color32::from_rgb(10, 15, 24);
+pub const SIDEBAR: Color32 = Color32::from_rgb(14, 21, 33);
+pub const SURFACE: Color32 = Color32::from_rgb(20, 29, 43);
+pub const SURFACE2: Color32 = Color32::from_rgb(29, 41, 58);
+pub const HOVER: Color32 = Color32::from_rgb(37, 51, 72);
+pub const BORDER: Color32 = Color32::from_rgb(39, 54, 74);
+pub const TRACK: Color32 = Color32::from_rgb(39, 53, 72);
 pub const TEXT: Color32 = Color32::from_rgb(238, 240, 245);
-pub const TEXT_DIM: Color32 = Color32::from_rgb(156, 163, 179);
-pub const TEXT_FAINT: Color32 = Color32::from_rgb(104, 111, 128);
-pub const ACCENT: Color32 = Color32::from_rgb(126, 111, 255);
-pub const ACCENT_HI: Color32 = Color32::from_rgb(150, 138, 255);
-pub const ACCENT_SOFT: Color32 = Color32::from_rgb(33, 30, 64);
-pub const SUCCESS: Color32 = Color32::from_rgb(61, 214, 140);
+pub const TEXT_DIM: Color32 = Color32::from_rgb(178, 191, 208);
+pub const TEXT_FAINT: Color32 = Color32::from_rgb(141, 159, 181);
+pub const ACCENT: Color32 = Color32::from_rgb(101, 105, 242);
+pub const ACCENT_HI: Color32 = Color32::from_rgb(155, 163, 255);
+pub const ACCENT_SOFT: Color32 = Color32::from_rgb(40, 44, 84);
+pub const SUCCESS: Color32 = Color32::from_rgb(66, 227, 173);
 pub const WARNING: Color32 = Color32::from_rgb(245, 181, 68);
 pub const DANGER: Color32 = Color32::from_rgb(255, 92, 108);
 pub const INFO: Color32 = Color32::from_rgb(76, 178, 255);
@@ -159,37 +159,37 @@ pub fn install(ctx: &egui::Context) {
         v.extreme_bg_color = Color32::from_rgb(8, 9, 12);
         v.faint_bg_color = Color32::from_rgb(22, 25, 33);
         v.code_bg_color = SURFACE2;
-        v.window_stroke = Stroke::new(1.0, BORDER);
+        v.window_stroke = Stroke::new(1.0_f32, BORDER);
         v.window_corner_radius = CornerRadius::same(14);
         v.menu_corner_radius = CornerRadius::same(10);
         v.window_shadow = Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(110) };
         v.popup_shadow = Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(100) };
         v.selection.bg_fill = ACCENT;
-        v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+        v.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
         v.hyperlink_color = ACCENT;
         v.striped = false;
         let r = CornerRadius::same(9);
         let w = &mut v.widgets;
         w.noninteractive.bg_fill = SURFACE;
         w.noninteractive.weak_bg_fill = SURFACE;
-        w.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-        w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+        w.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+        w.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT);
         w.noninteractive.corner_radius = r;
         w.inactive.bg_fill = SURFACE2;
         w.inactive.weak_bg_fill = SURFACE2;
-        w.inactive.bg_stroke = Stroke::new(1.0, BORDER);
-        w.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+        w.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+        w.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
         w.inactive.corner_radius = r;
         w.hovered.bg_fill = HOVER;
         w.hovered.weak_bg_fill = HOVER;
-        w.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(58, 64, 82));
-        w.hovered.fg_stroke = Stroke::new(1.5, Color32::WHITE);
+        w.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(58, 64, 82));
+        w.hovered.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
         w.hovered.corner_radius = r;
         w.hovered.expansion = 0.0;
         w.active.bg_fill = ACCENT_SOFT;
         w.active.weak_bg_fill = ACCENT_SOFT;
-        w.active.bg_stroke = Stroke::new(1.0, ACCENT);
-        w.active.fg_stroke = Stroke::new(1.5, Color32::WHITE);
+        w.active.bg_stroke = Stroke::new(1.0_f32, ACCENT);
+        w.active.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
         w.active.corner_radius = r;
         w.active.expansion = 0.0;
         w.open = w.active;
@@ -198,7 +198,7 @@ pub fn install(ctx: &egui::Context) {
 
 // ---- tekst ----------------------------------------------------------------------
 pub fn title(s: impl Into<String>) -> RichText {
-    RichText::new(s).font(FontId::new(27.0, bold())).color(TEXT)
+    RichText::new(s).font(FontId::new(29.0, bold())).color(TEXT)
 }
 pub fn h2(s: impl Into<String>) -> RichText {
     RichText::new(s).font(FontId::new(16.0, semibold())).color(TEXT)
@@ -220,9 +220,9 @@ pub fn caps(s: impl Into<String>) -> RichText {
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::new()
         .fill(SURFACE)
-        .stroke(Stroke::new(1.0, BORDER))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .corner_radius(CornerRadius::same(16))
-        .inner_margin(Margin::same(20))
+        .inner_margin(Margin::same(16))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             add(ui)
@@ -233,15 +233,13 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 /// Paginakop: titel + ondertitel links, acties rechts.
 pub fn page_header(ui: &mut Ui, title_text: &str, subtitle: &str, actions: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.label(title(title_text));
-            if !subtitle.is_empty() {
-                ui.label(dim(subtitle));
-            }
-        });
+        ui.label(title(title_text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
     });
-    ui.add_space(18.0);
+    if !subtitle.is_empty() {
+        ui.add(egui::Label::new(dim(subtitle)).wrap());
+    }
+    ui.add_space(12.0);
 }
 
 pub fn progress(ui: &mut Ui, value: f32, height: f32, color: Color32) {
@@ -343,7 +341,7 @@ pub fn small_button(ui: &mut Ui, text: &str, enabled: bool) -> Response {
 
 /// Item in de zijbalk.
 pub fn nav_item(ui: &mut Ui, icon_s: &str, label: &str, selected: bool) -> Response {
-    let size = vec2(ui.available_width(), 38.0);
+    let size = vec2(ui.available_width(), 36.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let sel = ui.ctx().animate_bool_with_time(resp.id.with("s"), selected, 0.2);
     let hov = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered() && !selected, QUICK);
@@ -399,7 +397,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
 pub fn session_chip(ui: &mut Ui, text: &str, color: Color32, highlight: bool) -> Response {
     Frame::new()
         .fill(tint(color, if highlight { 0.30 } else { 0.14 }))
-        .stroke(if highlight { Stroke::new(1.0, color) } else { Stroke::NONE })
+        .stroke(if highlight { Stroke::new(1.0_f32, color) } else { Stroke::NONE })
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::symmetric(6, 2))
         .show(ui, |ui| {
@@ -418,6 +416,7 @@ pub fn status_dot(ui: &mut Ui, color: Color32) {
 /// Rij met naam, waarde en een dunne balk (voor de factors).
 pub fn metric_row(ui: &mut Ui, name: &str, value: f32, color: Color32) {
     let w = ui.available_width();
+    ui.spacing_mut().item_spacing.y = 5.0;
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(vec2((w - 44.0).max(40.0), 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.add(egui::Label::new(RichText::new(name).size(13.0).color(TEXT_DIM)).truncate()).on_hover_text(name);
@@ -426,7 +425,7 @@ pub fn metric_row(ui: &mut Ui, name: &str, value: f32, color: Color32) {
             ui.label(RichText::new(format!("{value:.0}")).font(FontId::new(13.5, semibold())).color(color));
         });
     });
-    progress(ui, value, 5.0, color);
+    progress(ui, value, 6.0, color);
     ui.add_space(4.0);
 }
 
@@ -453,4 +452,40 @@ pub fn mini_stat(ui: &mut Ui, label: &str, value: &str) {
         ui.label(caps(label));
         ui.label(RichText::new(value).font(FontId::new(17.0, semibold())).color(TEXT));
     });
+}
+
+/// De lege startpagina toont de route naar een echte meting, zonder fictieve scores.
+pub fn welcome(ui: &mut Ui) {
+    use crate::t;
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 186.0), Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 16, Color32::from_rgb(19, 51, 55));
+    let ink = Color32::from_rgb(71, 124, 120);
+    let at = |x, y| rect.right_center() + vec2(x, y);
+    let line = Stroke::new(1.6_f32, ink);
+    let pitch = egui::Rect::from_min_max(at(-286.0, -76.0), at(-24.0, 76.0));
+    p.rect_stroke(pitch, 2, line, egui::StrokeKind::Inside);
+    p.line_segment([at(-155.0, -76.0), at(-155.0, 76.0)], line);
+    p.circle_stroke(pitch.center(), 23.0, line);
+    p.circle_filled(pitch.center(), 2.0, ink);
+    for side in [-1.0, 1.0] {
+        let x = -155.0 + side * 130.0;
+        for (w, h) in [(42.0, 84.0), (15.0, 40.0)] {
+            p.rect_stroke(egui::Rect::from_center_size(at(x - side * w * 0.5, 0.0), vec2(w, h)), 0, line, egui::StrokeKind::Middle);
+        }
+    }
+    for (x, y) in [(-259.0, 0.0), (-216.0, -52.0), (-224.0, -18.0), (-224.0, 18.0), (-216.0, 52.0),
+                    (-184.0, 0.0), (-143.0, -31.0), (-143.0, 31.0), (-94.0, 52.0), (-94.0, -52.0), (-71.0, 0.0)] {
+        p.circle_filled(at(x, y), 6.0, SUCCESS);
+        p.circle_stroke(at(x, y), 6.0, Stroke::new(1.2_f32, TEXT));
+    }
+    let origin = rect.left_top() + vec2(25.0, 24.0);
+    p.text(origin, egui::Align2::LEFT_TOP, t!("EERSTE METING", "FIRST READING"), FontId::new(12.0, bold()), SUCCESS);
+    p.text(origin + vec2(0.0, 28.0), egui::Align2::LEFT_TOP, t!("Waar kan je team groeien?", "Where can your team improve?"),
+        FontId::new(if rect.width() < 810.0 { 22.0 } else { 26.0 }, bold()), TEXT);
+    let body = p.layout(t!(
+        "Open Tactical Effectiveness → Breakdown in FM27. Klik op ‘Lees FM-scherm’ om de 17 meters te meten. Controleer de uitkomst en bekijk je weekplan bij Training.",
+        "Open Tactical Effectiveness → Breakdown in FM27. Select ‘Read FM screen’ to measure the 17 gauges. Review your scores, then open Training to preview your week."
+    ).to_owned(), FontId::new(14.5, medium()), TEXT, (rect.width() - 355.0).clamp(280.0, 550.0));
+    p.galley(origin + vec2(0.0, 74.0), body, TEXT);
 }

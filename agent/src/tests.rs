@@ -477,11 +477,69 @@ fn windows_layout_end_to_end() {
 }
 
 #[test]
+fn humans_cache_reuses_valid_chains_and_rescans_after_break() {
+    let _g = reset(Abi::Msvc);
+    let base = 0x7FF6_0000_0000;
+    let staff_rva = 0x5705818;
+    with(|s| s.images.push(Image { path: "game_plugin.dll".into(), id: Some("PE-6AE565AF-1821C000".into()), start: base, end: base + 0x1821_C000, segments: Vec::new() }));
+    let w = build_world(&game::WIN, base, staff_rva, Some(0x56AF378), 0x28);
+    // Alleen de staflijst dient voor ontdekking in deze test.
+    with(|s| s.images[0].segments.clear());
+    let req = json!({"cmd": "select", "club": 992});
+    let initial = call(req.clone()).unwrap();
+    assert_eq!(initial["managers"][0]["club_uid"], 992);
+
+    let pair = base + staff_rva;
+    let staff = mem::read_bytes(pair, 16).unwrap();
+    mem::write_checked(pair, &staff, &[0; 16]).unwrap();
+    // Zonder de staflijst kan een nieuwe zoektocht de manager niet vinden.
+    assert_eq!(call(req.clone()).unwrap(), initial);
+
+    let addr = w.human + game::WIN.staff_contract + game::WIN.human_shift;
+    let contract = mem::read_bytes(addr, 8).unwrap();
+    mem::write_checked(addr, &contract, &[0; 8]).unwrap();
+    assert!(call(req.clone()).is_err());
+
+    mem::write_checked(addr, &[0; 8], &contract).unwrap();
+    assert!(call(req.clone()).is_err(), "de afgekeurde cache blijft leeg");
+    mem::write_checked(pair, &[0; 16], &staff).unwrap();
+    assert_eq!(call(req).unwrap(), initial);
+}
+
+#[test]
+fn plugin_cache_revalidates_and_resets() {
+    let _g = reset(Abi::Msvc);
+    let base = 0x7FF6_0000_0000;
+    let img = Image { path: "game_plugin.dll".into(), id: None, start: base, end: base + 0x1000, segments: Vec::new() };
+    assert!(mem::game_plugin().is_none());
+    with(|s| {
+        s.images.push(img.clone());
+        s.blocks.push(Block { start: base, data: fake_pe_header(base), private: false });
+    });
+    assert_eq!(mem::game_plugin().unwrap().start, base);
+    with(|s| s.images.clear());
+    let reads = mem::read_count();
+    assert_eq!(mem::game_plugin().unwrap().start, base);
+    assert_eq!(mem::read_count() - reads, 1);
+
+    with(|s| s.blocks.clear());
+    assert!(mem::game_plugin().is_none());
+    with(|s| {
+        s.images.push(img);
+        s.blocks.push(Block { start: base, data: fake_pe_header(base), private: false });
+    });
+    assert!(mem::game_plugin().is_some());
+    with(|s| s.images.clear());
+    game::reset();
+    assert!(mem::game_plugin().is_none());
+}
+
+#[test]
 fn mac_layout_end_to_end() {
     let _g = reset(Abi::Itanium);
     let base = 0x1_2000_0000u64;
     with(|s| s.images.push(Image { path: "/x/game_plugin.bundle/Contents/MacOS/game_plugin".into(), id: Some("F4540355-2186-39CB-9119-C706A6A35346".into()), start: base, end: base + 0x6000_0000, segments: Vec::new() }));
-    let w = build_world(&game::MAC, base, 0x56D2E60, None, 0x28);
+    let w = build_world(&game::MAC, base, 0x56D2E60, Some(0x56B1DB8), 0x28);
     run_world(&game::MAC, &w);
     let ping = call(json!({"cmd": "ping"})).unwrap();
     assert_eq!(ping["known_build"], true);
@@ -1128,7 +1186,7 @@ fn sell_on_mac() {
     let _g = reset(Abi::Itanium);
     let base = 0x1_2000_0000u64;
     with(|s| s.images.push(Image { path: "/x/game_plugin".into(), id: Some("F4540355-2186-39CB-9119-C706A6A35346".into()), start: base, end: base + 0x6000_0000, segments: Vec::new() }));
-    let m = build_market(Abi::Itanium, &game::MAC, base, 0x56D2E60, 0x56D2FD0, None);
+    let m = build_market(Abi::Itanium, &game::MAC, base, 0x56D2E60, 0x56D2FD0, Some(0x56B1DB8));
     run_market(&game::MAC, &m);
 }
 
@@ -1194,4 +1252,107 @@ fn november_builds_are_known() {
         call(json!({"cmd": "allow_untested", "on": true})).unwrap();
         run_market(l, &m);
     }
+}
+
+#[test]
+fn fm_27_2_profiles_and_negative_budget() {
+    for (abi, l, id, staff, date) in [
+        (Abi::Msvc, &game::WIN, "PE-6B1323E5-17587000", 0x545ED40, 0x54019E0),
+        (Abi::Msvc, &game::WIN, "PE-6B132166-17FCC000", 0x58D8710, 0x5883560),
+        (Abi::Itanium, &game::MAC, "ACF6B30F-5992-3577-A193-257A78A01735", 0x580F100, 0x57EDE40),
+        (Abi::Itanium, &game::MAC, "523F319A-C8DA-3ECC-AD7F-BCCFAA17FE67", 0x5DBD4D0, 0x5D9D7C0),
+        (Abi::Msvc, &game::WIN, "PE-6AFF57A2-1849A000", 0x587B900, 0x58268E0),
+    ] {
+        let _g = reset(abi);
+        let base = 0x1_2000_0000u64;
+        with(|s| s.images.push(Image { path: "game_plugin.dll".into(), id: Some(id.into()), start: base, end: base + 0x1900_0000, segments: Vec::new() }));
+        let w = build_world(l, base, staff, Some(date), 0x28);
+        let ping = call(json!({"cmd": "ping"})).unwrap();
+        assert_eq!(ping["statics"], "profile", "{id}");
+        assert_eq!(game::profile(Some(id)).unwrap().clubs, staff + 0x170);
+        assert!(mem::sys::write_raw(w.finance + 0x8A9, &[0]));
+        assert!(mem::sys::write_raw(w.finance + 0x8AD, &[15]));
+        assert!(mem::sys::write_raw(w.finance + 0x7C4, &(-122_000i32).to_le_bytes()));
+        assert_eq!(call(json!({"cmd":"club"})).unwrap()["transfer_budget"], -122_000);
+        assert!(mem::sys::write_raw(w.finance + 0x7C4, &12_000_000i32.to_le_bytes()));
+        run_world(l, &w);
+    }
+}
+
+fn game_pass_world() -> World {
+    let base = 0x1_2000_0000;
+    with(|s| s.images.push(Image { path: "game_plugin.dll".into(), id: Some("PE-6B1323E5-17587000".into()), start: base, end: base + 0x1758_7000, segments: Vec::new() }));
+    build_world(&game::WIN, base, 0x545ED40, Some(0x54019E0), 0x28)
+}
+
+#[test]
+fn national_only_save_and_midweek_training() {
+    let _g = reset(Abi::Msvc);
+    let w = game_pass_world();
+    let c = game::chain().unwrap();
+    let addr = w.human + game::WIN.staff_contract + game::WIN.human_shift;
+    let mut h = Heap::new(0x4_0000_0000, 4096);
+    let others = h.alloc(32);
+    let container = h.alloc(0x180);
+    let nation = h.alloc(0x120);
+    let code = h.fm_string("NED");
+    h.w64(others + 0x10, c.contract);
+    h.w64(container + 0x170, nation);
+    h.w32(container + 0x0C, 776);
+    h.list(container + 0x18, &[c.team]);
+    h.w64(nation + 0x28, code);
+    h.w64(nation + 0x108, container);
+    h.install(true);
+    assert!(mem::sys::write_raw(addr, &[0; 8]));
+    assert!(mem::sys::write_raw(addr + 8, &others.to_le_bytes()));
+    assert!(mem::sys::write_raw(c.team + 0x30, &container.to_le_bytes()));
+    assert!(mem::sys::write_raw(w.weeks[0] + 0x0C, &date_bytes(2027, 76)));
+    let info = call(json!({"cmd":"club"})).unwrap();
+    assert_eq!(info["national"], true);
+    assert_eq!(info["name"], "NED");
+    assert_eq!(call(json!({"cmd":"training_weeks"})).unwrap()["national"], true);
+    game::set_allow_untested(true);
+    assert!(call(json!({"cmd":"set_finances","balance":1000})).is_err());
+    let write = |day: [u16; 3]| call(json!({"cmd":"set_week","start":{"year":2027,"doy":76},"days":vec![day;7]})).unwrap();
+    assert_eq!(write([200, 201, 202])["days"], 0);
+    assert_eq!(write([4, 305, 306])["days"], 6);
+}
+
+#[test]
+fn training_rejects_stale_preview_and_unavailable_slots() {
+    let _g = reset(Abi::Msvc);
+    let w = game_pass_world();
+    game::set_allow_untested(true);
+    let mut req = json!({"cmd":"set_week","start":{"year":2027,"doy":74},"days":vec![[4,5,1];7],"addr":"0x0"});
+    assert!(call(req.clone()).unwrap_err().contains("Calendar changed"));
+    req["addr"] = json!(format!("{:#x}", w.weeks[0]));
+    let mut stale = req.clone();
+    stale["original"] = json!(vec![[300u16; 3]; 7]);
+    assert!(call(stale).unwrap_err().contains("Calendar changed"));
+    let first = w.weeks[0] + 0x10 + 2 * 8 + 2;
+    for code in [600u16, 399, 402] {
+        assert!(mem::sys::write_raw(first, &code.to_le_bytes()));
+        call(req.clone()).unwrap();
+        assert_eq!(mem::u16_at(first), Some(code));
+    }
+    assert!(mem::sys::write_raw(0x1_2000_0000 + 0x54019E0, &[0; 4]));
+    assert!(call(req).unwrap_err().contains("game date"));
+    game::reset();
+    assert!(!game::allow_untested());
+}
+
+#[test]
+fn failed_undo_is_atomic_and_retryable() {
+    let _g = reset(Abi::Msvc);
+    let w = game_pass_world();
+    game::set_allow_untested(true);
+    call(json!({"cmd":"set_finances","transfer_budget":300,"wage_budget":400})).unwrap();
+    let transfer = w.finance + 0x7C4;
+    assert!(mem::sys::write_raw(transfer, &301i32.to_le_bytes()));
+    assert!(call(json!({"cmd":"undo"})).is_err());
+    assert_eq!(i32_at(w.finance + 0x814), 400);
+    assert!(mem::sys::write_raw(transfer, &300i32.to_le_bytes()));
+    call(json!({"cmd":"undo"})).unwrap();
+    assert_eq!(i32_at(w.finance + 0x814), 850_000);
+    assert_eq!(i32_at(transfer), 12_000_000);
 }

@@ -138,6 +138,33 @@ impl Factor {
         Factor::TACTICAL_AREAS.contains(&self)
     }
 
+    /// Tactical Complexity telt omgekeerd: hoe hoger, hoe ingewikkelder de tactiek en hoe slechter. FM kleurt
+    /// een volle complexiteitsmeter daarom oranje, waar een even volle meter elders groen is (op een opname
+    /// van 26 nov 2026: complexiteit 70 oranje, Managerial Support 70 limoen).
+    pub fn lower_is_better(self) -> bool {
+        matches!(self, Factor::TacticalComplexity)
+    }
+
+    /// Hoe goed een waarde is, 0 (slecht) … 100 (goed): de waarde zelf, of 100 − waarde als lager beter
+    /// is. Voor rangschikken, kleuren en drempels; getoond wordt altijd FM's eigen getal.
+    pub fn goodness(self, value: f32) -> f32 {
+        if self.lower_is_better() { 100.0 - value } else { value }
+    }
+
+    /// Woord bij een waarde: hetzelfde als `level_name` naar hoe goed hij is; bij complexiteit beschrijft het
+    /// de tactiek zelf ("laag" zou daar als "eenvoudig" gelezen worden).
+    pub fn rating_name(self, value: f32) -> &'static str {
+        if self.lower_is_better() {
+            match value {
+                v if v >= 55.0 => crate::t!("complex", "complex"),
+                v if v >= 35.0 => crate::t!("gemiddeld", "moderate"),
+                _ => crate::t!("eenvoudig", "simple"),
+            }
+        } else {
+            level_name(value)
+        }
+    }
+
     pub fn phase(self) -> Option<Phase> {
         use Factor::*;
         match self {
@@ -342,6 +369,7 @@ pub fn session_code(name: &str) -> Option<u16> {
         46..=53 => Some(300 + (idx - 46) as u16),
         54..=56 => Some(400 + (idx - 54) as u16),
         57 => Some(500),
+        58 => Some(600),
         _ => None,
     }
 }
@@ -360,6 +388,10 @@ pub struct Effectiveness {
     pub factors: Vec<(Factor, f32)>,
     pub components: Vec<(Component, f32)>,
     pub source: String,
+    #[serde(default)]
+    pub needs_review: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uncertain: Vec<Factor>,
     /// Spel-datum waarop de Breakdown is uitgelezen (als FM met de module draaide).
     #[serde(default)]
     pub game_date: Option<chrono::NaiveDate>,
@@ -371,17 +403,32 @@ impl Default for Effectiveness {
             factors: Factor::ALL.iter().map(|f| (*f, 50.0)).collect(),
             components: Component::ALL.iter().map(|c| (*c, 50.0)).collect(),
             source: String::new(),
+            needs_review: false,
+            uncertain: Vec::new(),
             game_date: None,
         }
     }
 }
 
 impl Effectiveness {
+    pub fn ready(&self) -> bool {
+        !self.source.is_empty() && !self.needs_review && self.complete()
+    }
+
+    pub fn has(&self, factor: Factor) -> bool {
+        self.factors.iter().any(|(f, value)| *f == factor && (0.0..=100.0).contains(value))
+    }
+
+    pub fn complete(&self) -> bool {
+        Factor::ALL.iter().all(|&f| self.has(f))
+    }
+
     pub fn get(&self, f: Factor) -> f32 {
         self.factors.iter().find(|(x, _)| *x == f).map(|(_, v)| *v).unwrap_or(50.0)
     }
 
     pub fn set(&mut self, f: Factor, v: f32) {
+        self.uncertain.retain(|&other| other != f);
         if let Some(e) = self.factors.iter_mut().find(|(x, _)| *x == f) {
             e.1 = v.clamp(0.0, 100.0);
         } else {
@@ -394,14 +441,14 @@ impl Effectiveness {
             return *v;
         }
         let vals: Vec<f32> =
-            Factor::ALL.iter().filter(|f| f.component() == c).map(|f| self.get(*f)).collect();
+            Factor::ALL.iter().filter(|f| f.component() == c).map(|f| f.goodness(self.get(*f))).collect();
         vals.iter().sum::<f32>() / vals.len().max(1) as f32
     }
 
-    /// Factors gesorteerd van zwak naar sterk.
+    /// Factors gesorteerd van zwak naar sterk (naar `Factor::goodness`), met FM's eigen waarde erbij.
     pub fn weakest(&self) -> Vec<(Factor, f32)> {
-        let mut v: Vec<(Factor, f32)> = Factor::ALL.iter().map(|f| (*f, self.get(*f))).collect();
-        v.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let mut v: Vec<(Factor, f32)> = Factor::ALL.iter().filter(|&&f| self.has(f)).map(|f| (*f, self.get(*f))).collect();
+        v.sort_by(|a, b| a.0.goodness(a.1).total_cmp(&b.0.goodness(b.1)));
         v
     }
 

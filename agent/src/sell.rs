@@ -380,6 +380,7 @@ fn relocate(purchase: bool, uid: u32, other_uid: u32, fee: i64, wage: Option<i64
     }
     let l = game::layout();
     let chain = game::chain()?;
+    let finance = chain.club_finance()?;
     let our = chain.club;
     let our_name = game::club_name(our).unwrap_or_else(|| "?".into());
 
@@ -513,22 +514,22 @@ fn relocate(purchase: bool, uid: u32, other_uid: u32, fee: i64, wage: Option<i64
     // geld. Verkopen: de koper betaalt (saldo en transferbudget, niet onder nul), jij ontvangt de
     // som op je saldo én in je transferbudget (FM zelf maakt het deel vrij dat het bestuur
     // toestaat; de app alles, bijstellen kan op de clubpagina). Kopen: andersom.
-    let balance = mem::i32_at(chain.finance + FIN_BALANCE).unwrap_or(0) as i64;
-    let transfer_budget = mem::i32_at(chain.finance + FIN_TRANSFER).unwrap_or(0).max(0) as i64;
+    let balance = mem::i32_at(finance + FIN_BALANCE).unwrap_or(0) as i64;
+    let transfer_budget = mem::i32_at(finance + FIN_TRANSFER).unwrap_or(0).max(0) as i64;
     let mut deltas = Vec::new();
     let (balance_after, transfer_budget_after) = if purchase {
         let left = (transfer_budget - fee).max(0);
-        deltas.push((chain.finance + FIN_BALANCE, -fee));
+        deltas.push((finance + FIN_BALANCE, -fee));
         if left != transfer_budget {
-            deltas.push((chain.finance + FIN_TRANSFER, left - transfer_budget));
+            deltas.push((finance + FIN_TRANSFER, left - transfer_budget));
         }
         (balance - fee, left)
     } else {
         if balance + fee > i32::MAX as i64 || transfer_budget + fee > i32::MAX as i64 {
             return Err("je saldo of transferbudget zou te groot worden / balance or transfer budget would overflow".into());
         }
-        deltas.push((chain.finance + FIN_BALANCE, fee));
-        deltas.push((chain.finance + FIN_TRANSFER, fee));
+        deltas.push((finance + FIN_BALANCE, fee));
+        deltas.push((finance + FIN_TRANSFER, fee));
         (balance + fee, transfer_budget + fee)
     };
     let mut buyer_pays = false;

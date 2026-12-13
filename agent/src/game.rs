@@ -189,12 +189,37 @@ pub const BUILDS: &[Build] = &[
     // adressen. FMLibreEditor had nog geen profiel. Live getest: lezen (club, selectie, kalender, teams,
     // clubs, tactisch begrip, tactiek; datum en budgetten gelijk aan FM's scherm), budget, moraal en één
     // trainingsdag elk met undo en exact terug; verkopen en tactisch begrip als droge controle.
-    // Windows en de Intel-helft van deze update: geen profiel, die zoekt de app zelf op (alleen lezen).
     Build { id: "869F5F90-FD89-3606-8AE4-2B4A7F02F324", label: "Steam 26620374 macOS arm64", writes_tested: true, current_date: 0x5781DC8, staff: 0x57A3010, clubs: 0x57A3180 },
+    // Windows-helft van dezelfde update, uit FMLibreEditor steam-26620374.toml en gamepass-0.9.2524.0.toml
+    // (17 nov 2026). De datum staat hier 0x55020 vóór de staflijst (eerder 0x564A0): 0x1480 verder dan
+    // `discover_date` zoekt, dus zonder profiel viel de app terug op de teamdatum (rond de laatste
+    // wedstrijd) en plande hij vanaf de verkeerde week.
+    // Steam Windows live getest onder Proton (22 nov 2026, Lyn-save, mei 2031): datum gelijk aan FM, kalender gelijk
+    // aan FM's scherm, `set_week` + undo. FM's kalenderscherm toont een geschreven dag pas na de volgende "Continue"
+    // (het scherm houdt een eigen kopie bij); de training zelf komt uit dit weekrecord. FM zet bij een eigen wijziging
+    // ook een bit per dag in de u16 op +0x4A (ma = bit 0); voor het tonen is dat niet nodig.
+    Build { id: "PE-6AF5C68F-18878000", label: "Steam 26620374 Windows", writes_tested: true, current_date: 0x58268E0, staff: 0x587B900, clubs: 0x587BA70 },
+    Build { id: "PE-6AF5C8C6-179AD000", label: "Game Pass 0.9.2524.0 Windows", writes_tested: false, current_date: 0x539DD10, staff: 0x53FAED0, clubs: 0x53FB040 },
+    // Update van 24 nov 2026 (FM 27.1.1), uit FMLibreEditor steam-26797085.toml en gamepass-0.9.2562.0.toml. Steam:
+    // lijsten en datum op dezelfde plek als 26620374, objectindeling ongewijzigd (ook volgens hen). `discover` vond
+    // op een live save precies deze drie adressen, maar de datum alleen dankzij het profiel van 26620374 hierboven.
+    // Steam Windows live getest onder Proton (26 nov 2026, Lyn-save, nov 2031): datum, club en kalender (69 weken);
+    // `set_week` voor één dag 17 dagen vooruit, teruggelezen, `undo`, daarna de hele kalender gelijk aan ervoor.
+    Build { id: "PE-6AFF57A2-1849A000", label: "Steam 26797085 Windows", writes_tested: true, current_date: 0x58268E0, staff: 0x587B900, clubs: 0x587BA70 },
+    Build { id: "PE-6AFF583B-17624000", label: "Game Pass 0.9.2562.0 Windows", writes_tested: false, current_date: 0x539BD10, staff: 0x53F8EF0, clubs: 0x53F9060 },
     // Intel-helft van de Mac-versie (Intel-Macs, of Apple silicon onder Rosetta): nooit door dit project getest
     Build { id: "0981AB31-AC3B-3D93-944F-47FE4B59CD9E", label: "Steam 26340721 macOS Intel", writes_tested: false, current_date: 0x5C69700, staff: 0x5C89210, clubs: 0x5C89380 },
     Build { id: "94CDDC80-8474-327A-85E0-E4FF95DC6893", label: "Steam 26385295 macOS Intel", writes_tested: false, current_date: 0x5CE3700, staff: 0x5D03230, clubs: 0x5D033A0 },
     Build { id: "DD0EE157-4C9C-31A7-81DD-0D1122E62FC7", label: "Steam 26577676 macOS Intel", writes_tested: false, current_date: 0x5CE3700, staff: 0x5D03230, clubs: 0x5D033A0 },
+    // Ontbrekende Mac-profielen en FM 27.2.0 (9 december). Bron: FMLibreEditor profiles/fm27.
+    // De UUID's van beide architecturen komen overeen met de lokale universele game_plugin.
+    Build { id: "864625AF-9AA9-3254-8EC5-47E9D486132A", label: "Steam 26620374 macOS Intel", writes_tested: false, current_date: 0x5D33710, staff: 0x5D533B0, clubs: 0x5D53520 },
+    Build { id: "F53EAD40-BD51-307F-9BD8-BA24577BF2AF", label: "Steam 26797085 macOS arm64", writes_tested: false, current_date: 0x5791DC8, staff: 0x57B3000, clubs: 0x57B3170 },
+    Build { id: "D1D81C1A-44AD-3342-B6D4-B8DDF2EA6B61", label: "Steam 26797085 macOS Intel", writes_tested: false, current_date: 0x5D2D6F0, staff: 0x5D4D380, clubs: 0x5D4D4F0 },
+    Build { id: "ACF6B30F-5992-3577-A193-257A78A01735", label: "Steam 27154886 macOS arm64", writes_tested: false, current_date: 0x57EDE40, staff: 0x580F100, clubs: 0x580F270 },
+    Build { id: "523F319A-C8DA-3ECC-AD7F-BCCFAA17FE67", label: "Steam 27154886 macOS Intel", writes_tested: false, current_date: 0x5D9D7C0, staff: 0x5DBD4D0, clubs: 0x5DBD640 },
+    Build { id: "PE-6B132166-17FCC000", label: "Steam 27154886 Windows", writes_tested: false, current_date: 0x5883560, staff: 0x58D8710, clubs: 0x58D8880 },
+    Build { id: "PE-6B1323E5-17587000", label: "Game Pass 0.9.2667.0 Windows", writes_tested: false, current_date: 0x54019E0, staff: 0x545ED40, clubs: 0x545EEB0 },
 ];
 
 /// In elke build die gemeten is (11 profielen, drie platforms) staat het paar van de clublijst
@@ -293,7 +318,7 @@ fn discover(img: &mem::Image) -> Option<Statics> {
         }
         let Some(staff_list) = read_ptr_list(staff) else { continue };
         let Some(chain) = staff_list.into_iter().filter(|p| mem::is_ptr(*p)).find_map(check_chain) else { continue };
-        if !club_list.contains(&chain.club) {
+        if chain.finance.is_some() && !club_list.contains(&chain.club) {
             continue;
         }
         let date = discover_date(img, staff, &chain);
@@ -377,6 +402,7 @@ pub(crate) struct Change {
 #[derive(Default)]
 struct State {
     human: Option<u64>,
+    humans: Option<(std::time::Instant, Vec<u64>)>,
     /// per team: (adres van de team-pointer in het trainingsblok, afstand tot de weeklijst)
     training_block: std::collections::HashMap<u64, (u64, u64)>,
     /// keuze van de gebruiker bij meer dan één menselijke manager: UID van zijn club
@@ -444,9 +470,11 @@ pub fn statics_source() -> Option<&'static str> {
 
 /// Wordt gebruikt na het opnieuw verbinden met FM (Windows): alles wat onthouden is, is weg.
 pub fn reset() {
+    set_allow_untested(false);
     let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
     *g = None;
     drop(g);
+    mem::reset_game_plugin();
     crate::sell::reset();
 }
 
@@ -478,6 +506,13 @@ fn apply(label: &str, patches: Vec<Patch>) -> Result<usize, String> {
 /// dan wordt alles wat al geschreven is teruggezet.
 pub(crate) fn apply_change(change: Change) -> Result<(), String> {
     writes_allowed()?;
+    commit(&change)?;
+    with_state(|s| s.undo.push(change));
+    Ok(())
+}
+
+// Ook bij ongedaan maken moeten alle harde wijzigingen samen slagen of teruggedraaid worden.
+fn commit(change: &Change) -> Result<(), String> {
     let mut done: Vec<&Patch> = Vec::new();
     let mut paid: Vec<(u64, i64)> = Vec::new();
     let rollback = |done: &[&Patch], paid: &[(u64, i64)]| {
@@ -502,20 +537,22 @@ pub(crate) fn apply_change(change: Change) -> Result<(), String> {
         }
         paid.push((*a, *by));
     }
-    with_state(|s| s.undo.push(change.clone()));
     Ok(())
 }
 
 pub fn undo_last() -> Result<String, String> {
-    let Some(change) = with_state(|s| s.undo.pop()) else {
+    let Some(change) = with_state(|s| s.undo.last().cloned()) else {
         return Err("niets om ongedaan te maken".into());
     };
-    for (a, by) in change.deltas.iter().rev() {
-        add_i32(*a, -by)?;
-    }
-    for p in change.patches.iter().rev() {
-        mem::write_checked(p.addr, &p.new, &p.old)?;
-    }
+    let inverse = Change {
+        patches: change.patches.iter().rev().map(|p| Patch {
+            addr: p.addr, old: p.new.clone(), new: p.old.clone(),
+        }).collect(),
+        deltas: change.deltas.iter().rev().map(|(addr, by)| (*addr, -*by)).collect(),
+        ..Default::default()
+    };
+    commit(&inverse)?;
+    with_state(|s| s.undo.pop());
     for p in change.soft.iter().rev() {
         let _ = mem::write_checked(p.addr, &p.new, &p.old);
     }
@@ -530,37 +567,52 @@ pub struct Chain {
     pub contract: u64,
     pub team: u64,
     pub club: u64,
-    pub finance: u64,
+    pub finance: Option<u64>,
+}
+
+// De bond heeft dezelfde teamlijst als een club, maar geen clubfinanciën.
+// Vereis beide terugverwijzingen voordat een bond als beheerder wordt herkend.
+fn nation_code(container: u64) -> Option<String> {
+    let nation = mem::u64_at(container + 0x170).filter(|p| mem::is_ptr(*p))?;
+    let men = if mem::abi() == Abi::Msvc { 0x108 } else { 0x110 };
+    let women = mem::u8_at(container + 0xB9).filter(|v| *v <= 1)?;
+    if mem::u64_at(nation + men + u64::from(women) * 8) != Some(container) {
+        return None;
+    }
+    mem::fm_string(mem::u64_at(nation + 0x28)?).filter(|s| s.len() == 3 && s.bytes().all(|b| b.is_ascii_uppercase()))
 }
 
 fn check_chain(h: u64) -> Option<Chain> {
     let l = layout();
-    let contract = mem::u64_at(h + l.staff_contract + l.human_shift)?;
-    if !mem::is_ptr(contract) {
-        return None;
-    }
-    // het contract wijst terug naar het identiteitsblok van de manager
-    if mem::u64_at(contract + CONTRACT_OWNER)? != h + l.staff_identity + l.human_shift {
-        return None;
-    }
-    let team = mem::u64_at(contract + CONTRACT_TEAM)?;
-    if !mem::is_ptr(team) {
-        return None;
-    }
-    let club = mem::u64_at(team + TEAM_CLUB)?;
-    if !mem::is_ptr(club) {
-        return None;
-    }
-    let finance = mem::u64_at(club + CLUB_FINANCE)?;
-    if !mem::is_ptr(finance) || !finance_looks_real(finance) {
-        return None;
-    }
-    Some(Chain { human: h, contract, team, club, finance })
+    let addr = h + l.staff_contract + l.human_shift;
+    let check = |contract: u64, national_only: bool| {
+        if !mem::is_ptr(contract) || mem::u64_at(contract + CONTRACT_OWNER)? != h + l.staff_identity + l.human_shift {
+            return None;
+        }
+        let team = mem::u64_at(contract + CONTRACT_TEAM).filter(|p| mem::is_ptr(*p))?;
+        let club = mem::u64_at(team + TEAM_CLUB).filter(|p| mem::is_ptr(*p))?;
+        let finance = if nation_code(club).is_some() && club_teams(club).contains(&team) {
+            None
+        } else {
+            if national_only { return None; }
+            Some(mem::u64_at(club + CLUB_FINANCE).filter(|p| mem::is_ptr(*p) && finance_looks_real(*p))?)
+        };
+        Some(Chain { human: h, contract, team, club, finance })
+    };
+    mem::u64_at(addr).and_then(|c| check(c, false)).or_else(|| {
+        // Een bondscoach zonder club heeft alleen een tweede contract.
+        let others = mem::u64_at(addr + 8).filter(|p| mem::is_ptr(*p))?;
+        check(mem::u64_at(others + 0x10)?, true)
+    })
 }
 
 pub(crate) fn finance_looks_real(f: u64) -> bool {
+    // De verkorte CLUB_FINANCE_BASE heeft geen budgetvelden.
+    if rtti::class_name(f).is_some_and(|s| rtti::demangle(&s) != "db::CLUB_FINANCE") {
+        return false;
+    }
     let corp = FIN_CORPORATE.iter().filter_map(|o| mem::u8_at(f + o)).find(|c| (1..=20).contains(c));
-    let (Some(tp), Some(corp), Some(tb), Some(wb), Some(twb)) = (
+    let (Some(tp), Some(corp), Some(_tb), Some(wb), Some(twb)) = (
         mem::f32_at(f + FIN_TICKET),
         corp,
         mem::i32_at(f + FIN_TRANSFER),
@@ -569,7 +621,8 @@ pub(crate) fn finance_looks_real(f: u64) -> bool {
     ) else {
         return false;
     };
-    tp.is_finite() && (1.0..=1000.0).contains(&tp) && (1..=20).contains(&corp) && tb >= -1 && wb >= 0 && twb >= 0
+    // Een club kan na een transfer een negatief resterend budget hebben (#18).
+    tp.is_finite() && (0.0..=1000.0).contains(&tp) && (1..=20).contains(&corp) && wb >= 0 && twb >= 0
 }
 
 /// Zoekt de manager via de vtables van db::HUMAN_NON_PLAYER (RTTI).
@@ -644,6 +697,12 @@ fn humans_via_manager_list(img: &mem::Image) -> Vec<Chain> {
 
 /// Alle menselijke managers met een club (een save kan er meer dan één hebben), elk één keer.
 fn humans() -> Result<Vec<Chain>, String> {
+    if let Some((_, addrs)) = with_state(|s| s.humans.as_ref().filter(|(at, addrs)| !addrs.is_empty() && at.elapsed().as_secs() < 300).cloned()) {
+        if let Some(chains) = addrs.into_iter().map(check_chain).collect::<Option<Vec<_>>>() {
+            return Ok(chains);
+        }
+    }
+    with_state(|s| s.humans = None);
     let img = mem::game_plugin().ok_or("game_plugin niet geladen (laadt FM nog?) / game_plugin not loaded yet")?;
     let or = |a: Vec<Chain>, f: &dyn Fn() -> Vec<Chain>| if a.is_empty() { f() } else { a };
     // op Windows eerst de staflijst (geen RTTI nodig), op de Mac eerst de geteste RTTI-weg
@@ -654,8 +713,9 @@ fn humans() -> Result<Vec<Chain>, String> {
     let mut seen = std::collections::HashSet::new();
     found.retain(|c| seen.insert(c.human));
     if found.is_empty() {
-        return Err("geen menselijke manager met club gevonden. Is er een save geladen? / No human manager with a club found. Is a save loaded?".into());
+        return Err("Geen manager gevonden. Laad een save met een club of nationale ploeg. / No manager found. Load a club or national team save.".into());
     }
+    with_state(|s| s.humans = Some((std::time::Instant::now(), found.iter().map(|c| c.human).collect())));
     Ok(found)
 }
 
@@ -668,10 +728,14 @@ pub fn chain() -> Result<Chain, String> {
         }
     }
     let all = humans()?;
+    Ok(choose_chain(&all))
+}
+
+fn choose_chain(all: &[Chain]) -> Chain {
     let want = with_state(|s| s.chosen_club);
     let c = want.and_then(|u| all.iter().find(|c| mem::u32_at(c.club + CLUB_UID) == Some(u))).unwrap_or(&all[0]);
     with_state(|s| s.human = Some(c.human));
-    Ok(*c)
+    *c
 }
 
 const CLUB_TEAMS: u64 = 0x18;
@@ -686,8 +750,17 @@ fn club_teams(club: u64) -> Vec<u64> {
 
 /// Het team waarvan de app de training leest en schrijft: het gekozen team van de club, anders
 /// het team uit het contract van de manager.
-fn training_team(c: &Chain) -> u64 {
-    with_state(|s| s.chosen_team).and_then(|i| club_teams(c.club).get(i).copied()).filter(|t| mem::u64_at(t + TEAM_CLUB) == Some(c.club)).unwrap_or(c.team)
+fn training_team(c: &Chain) -> Result<u64, String> {
+    let Some(i) = with_state(|s| s.chosen_team) else { return Ok(c.team) };
+    club_teams(c.club).get(i).copied()
+        .filter(|t| mem::u64_at(t + TEAM_CLUB) == Some(c.club))
+        .ok_or_else(|| "Kies het trainingsteam opnieuw / Select your training team again".into())
+}
+
+pub(crate) fn training_squad() -> Result<Vec<PlayerInfo>, String> {
+    let c = chain()?;
+    c.club_finance()?;
+    squad_of(training_team(&c)?)
 }
 
 #[derive(Serialize)]
@@ -716,12 +789,16 @@ pub struct Teams {
 
 /// De menselijke managers in de save en de teams van de club van de gekozen manager.
 pub fn teams() -> Result<Teams, String> {
-    let c = chain()?;
-    let managers = humans()?
+    Ok(teams_for(&humans()?))
+}
+
+fn teams_for(all: &[Chain]) -> Teams {
+    let c = choose_chain(all);
+    let managers = all
         .iter()
-        .map(|h| ManagerInfo { club_uid: mem::u32_at(h.club + CLUB_UID).unwrap_or(0), club: club_name(h.club).unwrap_or_default(), selected: h.human == c.human })
+        .map(|h| ManagerInfo { club_uid: mem::u32_at(h.club + CLUB_UID).unwrap_or(0), club: h.name(), selected: h.human == c.human })
         .collect();
-    let chosen = training_team(&c);
+    let chosen = training_team(&c).ok();
     let teams = club_teams(c.club)
         .into_iter()
         .enumerate()
@@ -732,20 +809,18 @@ pub fn teams() -> Result<Teams, String> {
             age_limit: mem::u8_at(t + TEAM_AGE_LIMIT).unwrap_or(100),
             players: pointer_list(t + TEAM_PLAYERS, 400).map(|(_, v)| v.len()).unwrap_or(0),
             own: t == c.team,
-            selected: t == chosen,
+            selected: Some(t) == chosen,
         })
         .collect();
-    Ok(Teams { managers, teams })
+    Teams { managers, teams }
 }
 
 /// Kiest de manager (op de UID van zijn club) en het team voor de training. Zonder `club` blijft
 /// de manager; `team` None = het eigen team van de manager.
 pub fn select_team(club: Option<u32>, team: Option<usize>) -> Result<Teams, String> {
     // een club zonder menselijke manager (een oude keuze uit een andere save) verandert niets
-    let club = match club {
-        Some(u) if humans()?.iter().any(|c| mem::u32_at(c.club + CLUB_UID) == Some(u)) => Some(u),
-        _ => None,
-    };
+    let all = humans()?;
+    let club = club.filter(|u| all.iter().any(|c| mem::u32_at(c.club + CLUB_UID) == Some(*u)));
     with_state(|s| {
         if let Some(u) = club {
             if s.chosen_club != Some(u) {
@@ -755,11 +830,12 @@ pub fn select_team(club: Option<u32>, team: Option<usize>) -> Result<Teams, Stri
         }
         s.chosen_team = team;
     });
-    teams()
+    Ok(teams_for(&all))
 }
 
 #[derive(Serialize)]
 pub struct ClubInfo {
+    pub national: bool,
     pub uid: u32,
     pub name: String,
     pub balance: i32,
@@ -775,16 +851,28 @@ pub(crate) fn club_name(club: u64) -> Option<String> {
         .or_else(|| mem::u64_at(club + CLUB_NAME).and_then(mem::u64_at).and_then(mem::fm_string))
 }
 
+impl Chain {
+    fn name(&self) -> String {
+        if self.finance.is_none() { nation_code(self.club) } else { club_name(self.club) }.unwrap_or_else(|| "?".into())
+    }
+
+    pub(crate) fn club_finance(&self) -> Result<u64, String> {
+        self.finance.ok_or_else(|| "Alleen voor clubs / Only available for clubs".into())
+    }
+}
+
 pub fn club() -> Result<ClubInfo, String> {
     let c = chain()?;
-    let name = club_name(c.club).unwrap_or_else(|| "?".into());
+    let name = c.name();
+    let amount = |offset| c.finance.and_then(|f| mem::i32_at(f + offset)).unwrap_or(0);
     Ok(ClubInfo {
+        national: c.finance.is_none(),
         uid: mem::u32_at(c.club + CLUB_UID).unwrap_or(0),
         name,
-        balance: mem::i32_at(c.finance + FIN_BALANCE).unwrap_or(0),
-        transfer_budget: mem::i32_at(c.finance + FIN_TRANSFER).unwrap_or(0),
-        wage_budget: mem::i32_at(c.finance + FIN_WAGE).unwrap_or(0),
-        total_wage_budget: mem::i32_at(c.finance + FIN_TOTAL_WAGE).unwrap_or(0),
+        balance: amount(FIN_BALANCE),
+        transfer_budget: amount(FIN_TRANSFER),
+        wage_budget: amount(FIN_WAGE),
+        total_wage_budget: amount(FIN_TOTAL_WAGE),
     })
 }
 
@@ -794,23 +882,23 @@ fn i32_patch(addr: u64, new: i32) -> Result<Patch, String> {
 }
 
 pub fn set_finances(transfer: Option<i64>, wage: Option<i64>, balance: Option<i64>) -> Result<ClubInfo, String> {
-    let c = chain()?;
+    let finance = chain()?.club_finance()?;
     let clamp = |v: i64| v.clamp(0, i32::MAX as i64) as i32;
     let mut patches = Vec::new();
     if let Some(t) = transfer {
-        patches.push(i32_patch(c.finance + FIN_TRANSFER, clamp(t))?);
+        patches.push(i32_patch(finance + FIN_TRANSFER, clamp(t))?);
     }
     if let Some(w) = wage {
         let w = clamp(w);
-        patches.push(i32_patch(c.finance + FIN_WAGE, w)?);
+        patches.push(i32_patch(finance + FIN_WAGE, w)?);
         // het totale loonbudget mag niet lager zijn dan het loonbudget
-        let total = mem::i32_at(c.finance + FIN_TOTAL_WAGE).unwrap_or(0);
+        let total = mem::i32_at(finance + FIN_TOTAL_WAGE).unwrap_or(0);
         if total < w {
-            patches.push(i32_patch(c.finance + FIN_TOTAL_WAGE, w)?);
+            patches.push(i32_patch(finance + FIN_TOTAL_WAGE, w)?);
         }
     }
     if let Some(b) = balance {
-        patches.push(i32_patch(c.finance + FIN_BALANCE, b.clamp(i32::MIN as i64, i32::MAX as i64) as i32)?);
+        patches.push(i32_patch(finance + FIN_BALANCE, b.clamp(i32::MIN as i64, i32::MAX as i64) as i32)?);
     }
     if patches.is_empty() {
         return club();
@@ -981,7 +1069,9 @@ pub(crate) fn squad_of(team: u64) -> Result<Vec<PlayerInfo>, String> {
 }
 
 pub fn squad() -> Result<Vec<PlayerInfo>, String> {
-    squad_of(chain()?.team)
+    let c = chain()?;
+    c.club_finance()?;
+    squad_of(c.team)
 }
 
 fn select(uids: &Option<Vec<u32>>) -> Result<Vec<PlayerInfo>, String> {
@@ -1098,6 +1188,7 @@ pub struct HumanFlags {
 fn human_flags_addr() -> Result<u64, String> {
     let off = layout().human_flags.ok_or("op dit platform nog niet bekend / not known on this platform yet")?;
     let c = chain()?;
+    c.club_finance()?;
     let sub = rtti::class_name(c.human + HUMAN_VTABLE_SUB);
     if !sub.as_deref().is_some_and(|s| s.contains("HUMAN_NON_PLAYER")) {
         return Err("managerobject ziet er anders uit dan verwacht / manager object looks different than expected".into());
@@ -1161,7 +1252,7 @@ impl FmDate {
         let raw = mem::u16_at(addr)?;
         let year = mem::u16_at(addr + 2)?;
         let doy = raw & 0x1FF;
-        ((1900..=2200).contains(&year) && (1..=366).contains(&doy)).then_some(FmDate { year, doy })
+        ((1900..=2200).contains(&year) && (1..=if Self::is_leap(year) { 366 } else { 365 }).contains(&doy)).then_some(FmDate { year, doy })
     }
     fn is_leap(y: u16) -> bool {
         (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
@@ -1201,10 +1292,10 @@ pub fn game_date() -> Result<FmDate, String> {
 
 /// Een sessiecode zoals FM27 ze kent (0–7, 100–108, 200–228, 300–307, 400–402, 500).
 fn known_code(c: u16) -> bool {
-    c <= 600
+    matches!(c, 0..=7 | 100..=108 | 200..=228 | 300..=307 | 400..=402 | 500 | 600)
 }
 
-/// Een weekrecord: een geldige maandag en sessiecodes in de dagblokken. Het eerste woord van een
+/// Een weekrecord: een geldige begindatum en sessiecodes in de dagblokken. Het eerste woord van een
 /// dagblok wordt niet gecontroleerd: het is 0 in de eerste gemeten saves, maar in andere saves
 /// staat er een groter getal (gezien: 0xEB00–0xEF00, hoge byte loopt per dag op). De app leest of
 /// schrijft dat woord nooit. Een enkele onbekende code (een leeg vak, een nieuw soort dag) keurt
@@ -1347,6 +1438,7 @@ fn training_weeks_header(team: u64) -> Result<u64, String> {
 
 #[derive(Serialize)]
 pub struct Week {
+    pub name: Option<String>,
     pub addr: String,
     pub start: FmDate,
     pub days: Vec<[u16; 3]>,
@@ -1362,32 +1454,44 @@ fn read_week(rec: u64) -> Option<Week> {
             [u(2), u(4), u(6)]
         })
         .collect();
-    Some(Week { addr: format!("{rec:#x}"), start, days })
+    let name = mem::u64_at(rec).and_then(mem::fm_string);
+    Some(Week { name, addr: format!("{rec:#x}"), start, days })
 }
 
-pub fn training_weeks() -> Result<(FmDate, Vec<Week>), String> {
+pub fn training_weeks() -> Result<(FmDate, Vec<Week>, bool), String> {
     let c = chain()?;
-    let hdr = training_weeks_header(training_team(&c))?;
+    let hdr = training_weeks_header(training_team(&c)?)?;
     let list = weeks_header_ok(hdr).ok_or("weeklijst niet leesbaar")?;
     let today = game_date()?;
-    Ok((today, list.into_iter().filter_map(read_week).collect()))
+    let weeks = list.into_iter().map(read_week).collect::<Option<Vec<_>>>().ok_or("Kalender gewijzigd / Calendar changed")?;
+    Ok((today, weeks, c.finance.is_none()))
 }
 
 /// Schrijft de sessies van één week, alleen voor dagen ná de huidige spel-datum. Wedstrijd-
 /// en reisdagen (500/402) blijven altijd zoals FM ze heeft gezet.
-pub fn set_week(start: FmDate, days: &[[u16; 3]]) -> Result<usize, String> {
+pub fn set_week(start: FmDate, days: &[[u16; 3]], expected: Option<&str>, original: Option<[[u16; 3]; 7]>) -> Result<usize, String> {
     if days.len() != 7 {
         return Err("een week heeft 7 dagen".into());
     }
     let c = chain()?;
-    let hdr = training_weeks_header(training_team(&c))?;
+    let hdr = training_weeks_header(training_team(&c)?)?;
     let list = weeks_header_ok(hdr).ok_or("weeklijst niet leesbaar")?;
-    let today = game_date()?;
+    // De teamdatum kan weken achterlopen. Een onzekere dag mag geen schrijfactie sturen.
+    let today = date_via_static().ok_or("Speldatum onzeker / Cannot verify the current game date")?;
     let rec = list
         .into_iter()
         .find(|r| FmDate::read(r + WEEK_DATE) == Some(start))
         .ok_or("die week staat (nog) niet in de kalender van FM")?;
     let cur = read_week(rec).ok_or("week niet leesbaar")?;
+    if expected.is_some_and(|addr| addr != cur.addr)
+        || original.is_some_and(|days| days.as_slice() != cur.days.as_slice())
+        || !week_ok(rec)
+    {
+        return Err("Kalender gewijzigd / Calendar changed, refresh the plan".into());
+    }
+    if cur.name.as_deref().is_some_and(|name| name.contains("Full Week of Rest")) {
+        return Ok(0);
+    }
     let mut patches = Vec::new();
     for d in 0..7u16 {
         let date = start.plus(d);
@@ -1402,7 +1506,15 @@ pub fn set_week(start: FmDate, days: &[[u16; 3]]) -> Result<usize, String> {
             continue; // iets wat de app niet kent: niet aankomen
         }
         let new = days[d as usize];
-        if new.iter().any(|x| *x == 500 || *x == 402 || *x > 600) || new == old {
+        if new == old || old.iter().zip(new).any(|(&before, after)| {
+            if before == after { return false; }
+            if before == 600 { return true; } // geen training mogelijk, ook bij deeltijdcontracten
+            if c.finance.is_none() {
+                !matches!(after, 0..=7 | 100..=108 | 305..=307)
+            } else {
+                !matches!(after, 0..=7 | 100..=108 | 200..=203 | 300..=304 | 400..=401)
+            }
+        }) {
             continue;
         }
         let addr = rec + WEEK_DAYS + d as u64 * 8 + 2;

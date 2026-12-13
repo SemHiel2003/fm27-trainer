@@ -14,8 +14,21 @@ use crate::model::Effectiveness;
 use crate::planner::PlannerSettings;
 use crate::t;
 
+/// Een afgebroken achtergrondtaak mag de bediening niet permanent blokkeren.
+pub(crate) fn receive<T>(rx: &mpsc::Receiver<T>, failed: impl FnOnce(String) -> T) -> Option<T> {
+    match rx.try_recv() {
+        Ok(value) => Some(value),
+        Err(mpsc::TryRecvError::Empty) => None,
+        Err(mpsc::TryRecvError::Disconnected) => Some(failed(t!(
+            "Opdracht afgebroken. Probeer opnieuw.", "Task interrupted. Please try again."
+        ).into())),
+    }
+}
+
 #[derive(Default)]
 struct Snapshot {
+    pid: Option<u64>,
+    allowed: bool,
     club: Option<Value>,
     squad: Option<Vec<Value>>,
     understanding: Option<Value>,
@@ -25,6 +38,7 @@ struct Snapshot {
     teams: Option<Value>,
     message: String,
     error: bool,
+    build: String,
     untested: Option<bool>,
 }
 
@@ -71,6 +85,7 @@ pub struct LogEntry {
 
 pub struct LiveState {
     pub connected: bool,
+    pub build: String,
     /// Wat er de laatste keer gebeurde met de training (nieuwste eerst).
     pub log: Vec<LogEntry>,
     pub last_check: Option<chrono::DateTime<chrono::Local>>,
@@ -93,6 +108,7 @@ pub struct LiveState {
     pub wage_input: String,
     /// Aanpassen op een FM-build die nog niet live getest is (instelling van de gebruiker).
     pub allow_untested: bool,
+    pid: Option<u64>,
     /// Tactisch begrip op 100 % houden (instelling van de gebruiker).
     pub keep_understanding: bool,
     /// De build van FM is niet getest: de module staat op alleen lezen (tenzij toegestaan).
@@ -109,7 +125,10 @@ pub struct LiveState {
     aux_rx: Option<mpsc::Receiver<(Aux, Result<Value, String>)>>,
     rx: Option<mpsc::Receiver<Snapshot>>,
     train_rx: Option<mpsc::Receiver<(bool, bool, Result<Outcome, String>)>>,
-    last_auto: Option<Instant>,
+    auto_probe_rx: Option<mpsc::Receiver<Option<NaiveDate>>>,
+    last_auto_probe: Option<Instant>,
+    last_auto_run: Option<(Instant, NaiveDate)>,
+    auto_in_flight: Option<NaiveDate>,
     last_poll: Option<Instant>,
 }
 
@@ -117,6 +136,7 @@ impl Default for LiveState {
     fn default() -> Self {
         LiveState {
             connected: false,
+            build: String::new(),
             log: Vec::new(),
             last_check: None,
             fixed_total: 0,
@@ -133,6 +153,7 @@ impl Default for LiveState {
             transfer_input: String::new(),
             wage_input: String::new(),
             allow_untested: false,
+            pid: None,
             keep_understanding: false,
             untested_build: false,
             sell: SellState::default(),
@@ -144,7 +165,10 @@ impl Default for LiveState {
             aux_rx: None,
             rx: None,
             train_rx: None,
-            last_auto: None,
+            auto_probe_rx: None,
+            last_auto_probe: None,
+            last_auto_run: None,
+            auto_in_flight: None,
             last_poll: None,
         }
     }
@@ -153,6 +177,16 @@ impl Default for LiveState {
 /// Geeft de keuze van manager en team door aan de module; het antwoord is de lijst van managers en teams.
 fn select(choice: (Option<u32>, Option<usize>)) -> anyhow::Result<Value> {
     agent::request(json!({"cmd": "select", "club": choice.0, "team": choice.1}))
+}
+
+// De module kan bij een oude keuze uit een andere save een andere manager tonen.
+// Laat in dat geval geen automatische schrijfactie voor het nieuwe team door.
+fn selection_matches(teams: &Value, choice: (Option<u32>, Option<usize>)) -> bool {
+    let selected = |list: &str, key: &str, value: u64| {
+        teams[list].as_array().is_some_and(|rows| rows.iter().any(|r| r["selected"] == true && r[key] == value))
+    };
+    choice.0.is_none_or(|id| selected("managers", "club_uid", id.into()))
+        && choice.1.is_none_or(|i| selected("teams", "index", i as u64))
 }
 
 fn short_result(v: &Value) -> String {
@@ -178,8 +212,44 @@ fn short_result(v: &Value) -> String {
 }
 
 impl LiveState {
+    pub fn national(&self) -> bool {
+        self.club.as_ref().is_some_and(|c| c["national"] == true)
+    }
+
+    pub fn read_only(&self) -> bool {
+        self.untested_build && !self.allow_untested
+    }
+
+    pub fn invalidate_plan(&mut self) {
+        self.training = None;
+        self.train_error = false;
+        self.train_status.clear();
+        self.last_auto_run = None;
+        self.last_auto_probe = Some(Instant::now());
+    }
+
+    fn clear_team(&mut self) {
+        self.invalidate_plan();
+        self.squad.clear();
+        self.sell = SellState::default();
+        self.transfer_input.clear();
+        self.wage_input.clear();
+        self.tactics = None;
+        self.tactics_rx = None;
+        self.tactics_error.clear();
+        self.teams = None;
+        self.human_flags = None;
+        self.understanding = None;
+        self.last_check = None;
+        self.log.clear();
+        self.fixed_total = 0;
+        self.fm_had.clear();
+        self.auto_in_flight = None;
+        self.auto_probe_rx = None;
+    }
+
     pub fn busy(&self) -> bool {
-        self.rx.is_some() || self.train_rx.is_some()
+        self.rx.is_some() || self.train_rx.is_some() || self.auto_probe_rx.is_some()
     }
 
     /// Loopt er een zoek-, controle- of verkoopopdracht?
@@ -264,10 +334,7 @@ impl LiveState {
     /// Een andere manager of een ander team: wat van het vorige team was, vervalt.
     pub fn choose(&mut self, ctx: &egui::Context, choice: (Option<u32>, Option<usize>)) {
         self.choice = choice;
-        self.training = None;
-        self.fm_had.clear();
-        self.tactics = None;
-        self.last_auto = Some(Instant::now());
+        self.clear_team();
         self.last_poll = None;
         // loopt er nog een opdracht voor het vorige team, dan volgt de verversing daarna vanzelf
         if !self.busy() {
@@ -287,67 +354,76 @@ impl LiveState {
         let (tx, rx) = mpsc::channel();
         let ctx2 = ctx.clone();
         let label = label.to_string();
-        let allow = self.allow_untested;
+        let approved = self.allow_untested && std::env::var_os("FM27_SNAPSHOT").is_none();
+        let previous_pid = self.pid;
+        let previous_build = self.build.clone();
         let choice = self.choice;
         // een testopname (FM27_SNAPSHOT) mag nooit iets in FM veranderen
         let keep = self.keep_understanding && std::env::var_os("FM27_SNAPSHOT").is_none();
         std::thread::spawn(move || {
             let mut snap = Snapshot::default();
-            // eerst de keuze van de gebruiker doorgeven (oudere modules kennen dit niet: geen probleem)
-            let _ = agent::request(json!({"cmd": "allow_untested", "on": allow}));
-            // welke manager en welk team: vóór al het andere, zodat club en selectie erbij horen
-            snap.teams = select(choice).ok();
-            if let Some(req) = action {
-                match agent::request(req) {
-                    Ok(v) => snap.message = format!("{label}: {} {}", t!("klaar", "done"), short_result(&v)),
-                    Err(e) => {
-                        snap.message = format!("{label}: {e:#}");
-                        snap.error = true;
-                    }
+            let result = (|| -> anyhow::Result<()> {
+                let p = agent::request(json!({"cmd":"ping"}))?;
+                let version = p["version"].as_str().unwrap_or("?");
+                snap.build = p["build_label"].as_str().or_else(|| p["build"].as_str())
+                    .unwrap_or(t!("FM wordt geladen…", "FM is loading…")).to_string();
+                if version != env!("CARGO_PKG_VERSION") {
+                    anyhow::bail!("{}", t!("Oude module geladen. Sla op en herstart FM via de trainer.", "Older module loaded. Save and restart FM through the trainer."));
                 }
-            }
-            match agent::request(json!({"cmd": "club"})) {
-                Ok(c) => snap.club = Some(c),
-                Err(e) => {
-                    if snap.message.is_empty() {
-                        snap.message = format!("{e:#}");
-                        snap.error = true;
-                    }
-                }
-            }
-            if snap.club.is_some() {
-                if let Ok(Value::Array(a)) = agent::request(json!({"cmd": "squad"})) {
-                    snap.squad = Some(a);
-                }
-                // op 100 % houden: de module schrijft alleen wat gezakt is (op een niet-geteste build
-                // weigert hij, dat is dan al gemeld)
-                if keep {
-                    if let Ok(r) = agent::request(json!({"cmd": "max_understanding"})) {
-                        if r.get("players").and_then(|v| v.as_u64()).unwrap_or(0) > 0 {
-                            snap.kept = Some(r);
+                let untested = p["known_build"] != true;
+                snap.untested = Some(untested);
+                snap.pid = p["pid"].as_u64();
+                let allow = approved && untested && snap.pid.is_some() && snap.pid == previous_pid && snap.build == previous_build;
+                snap.allowed = allow;
+                agent::request(json!({"cmd":"allow_untested","on":allow}))?;
+                let teams = select(choice)?;
+                let matches = selection_matches(&teams, choice);
+                snap.teams = Some(teams);
+                snap.club = Some(agent::request(json!({"cmd":"club"}))?);
+                let national = snap.club.as_ref().is_some_and(|c| c["national"] == true);
+                if let Some(req) = action {
+                    anyhow::ensure!(matches, "Select your manager and team again");
+                    match agent::request(req) {
+                        Ok(v) => snap.message = format!("{label}: {} {}", t!("klaar", "done"), short_result(&v)),
+                        Err(e) => {
+                            snap.message = format!("{label}: {e:#}");
+                            snap.error = true;
                         }
                     }
+                    snap.club = Some(agent::request(json!({"cmd":"club"}))?);
                 }
-                if let Ok(u) = agent::request(json!({"cmd": "understanding"})) {
-                    snap.understanding = Some(u);
-                }
-                if let Ok(f) = agent::request(json!({"cmd": "human_flags"})) {
-                    snap.human_flags = Some(f);
-                }
-                // onbekende FM-versie: de module staat dan op alleen-lezen
-                if let Ok(p) = agent::request(json!({"cmd": "ping"})) {
-                    let untested = p.get("known_build").and_then(|v| v.as_bool()) == Some(false);
-                    snap.untested = Some(untested);
-                    let allowed = p.get("untested_writes").and_then(|v| v.as_bool()) == Some(true);
-                    if untested && !allowed && snap.message.is_empty() {
-                        snap.message = t!(
-                            "Deze FM-versie is nog niet getest met FM27 Trainer: alleen lezen. Controleer of club en selectie kloppen met FM; aanpassen kun je in Instellingen aanzetten.",
-                            "This FM build has not been verified with FM27 Trainer yet: read-only. Check that club and squad match FM; you can allow changes in Settings."
-                        )
-                        .into();
-                        snap.error = true;
+                if !national {
+                    if let Ok(Value::Array(a)) = agent::request(json!({"cmd": "squad"})) {
+                        snap.squad = Some(a);
                     }
+                    if matches && keep && (!untested || allow) {
+                        match agent::request(json!({"cmd": "max_understanding"})) {
+                            Ok(r) if r["players"].as_u64().unwrap_or(0) > 0 => snap.kept = Some(r),
+                            Err(e) if snap.message.is_empty() => {
+                                snap.message = format!("{e:#}");
+                                snap.error = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                    snap.understanding = agent::request(json!({"cmd":"understanding"})).ok();
+                    snap.human_flags = agent::request(json!({"cmd":"human_flags"})).ok();
                 }
+                if untested && !allow && snap.message.is_empty() {
+                    snap.message = t!(
+                        "Alleen lezen. Controleer je team en maak een back-up. Je kunt wijzigingen toestaan via Instellingen → Live in FM.",
+                        "Read-only. Check your team and make a backup. You can enable changes in Settings → Live in FM."
+                    ).into();
+                }
+                Ok(())
+            })();
+            if let Err(e) = result {
+                snap.message = format!("{e:#}");
+                snap.error = true;
+                let _ = std::fs::create_dir_all(crate::data_dir());
+                let _ = std::fs::write(crate::data_dir().join("connection.log"), format!(
+                    "FM27 Trainer {} · {} · {}\n{}\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS, snap.build, snap.message
+                ));
             }
             let _ = tx.send(snap);
             ctx2.request_repaint();
@@ -355,11 +431,11 @@ impl LiveState {
         self.rx = Some(rx);
     }
 
-    pub fn start_fm(&mut self, ctx: &egui::Context) {
+    pub fn start_fm(&mut self, ctx: &egui::Context, launch: fn() -> anyhow::Result<String>) {
         let (tx, rx) = mpsc::channel();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
-            let r = agent::start_fm();
+            let r = launch();
             let _ = tx.send(Snapshot {
                 message: match &r {
                     Ok(m) => m.clone(),
@@ -389,8 +465,10 @@ impl LiveState {
         let choice = self.choice;
         std::thread::spawn(move || {
             // de keuze kan net veranderd zijn: nooit in de kalender van het vorige team schrijven
-            let _ = select(choice);
-            let r = live_training::run(&eff, &settings, write, &skip).map_err(|e| format!("{e:#}"));
+            let r = select(choice).and_then(|teams| {
+                anyhow::ensure!(selection_matches(&teams, choice), "Select your manager and team again");
+                live_training::run(&eff, &settings, write, &skip)
+            }).map_err(|e| format!("{e:#}"));
             let _ = tx.send((write, auto, r));
             ctx2.request_repaint();
         });
@@ -404,26 +482,34 @@ impl LiveState {
     /// Elke frame: resultaten ophalen, automatisch verbinden en (optioneel) automatisch plannen.
     pub fn tick(&mut self, ctx: &egui::Context, eff: &Effectiveness, settings: &PlannerSettings, auto: bool) {
         if let Some(rx) = &self.rx {
-            if let Ok(s) = rx.try_recv() {
+            if let Some(s) = receive(rx, |message| Snapshot { error: true, message, ..Default::default() }) {
                 self.rx = None;
                 let was = self.connected;
+                let mode_changed = self.untested_build && self.build != s.build;
+                let new_process = self.pid != s.pid;
+                self.pid = s.pid;
+                self.allow_untested = s.allowed && s.club.is_some();
                 self.connected = s.club.is_some();
-                if s.club.is_some() {
-                    self.club = s.club;
+                let changed = self.club.as_ref().map(|c| &c["uid"]) != s.club.as_ref().map(|c| &c["uid"]);
+                if changed || new_process || !self.connected {
+                    self.clear_team();
                 }
-                if let Some(sq) = s.squad {
-                    self.squad = sq;
+                self.build = s.build;
+                self.club = s.club;
+                self.squad = s.squad.unwrap_or_default();
+                self.understanding = s.understanding;
+                self.human_flags = s.human_flags;
+                self.teams = s.teams;
+                if self.connected && self.teams.as_ref().is_some_and(|v| !selection_matches(v, self.choice)) {
+                    self.choice = (None, None);
+                    self.clear_team();
+                    self.connected = false;
+                    self.club = None;
+                    self.last_poll = None;
+                    self.status = t!("Nieuw team gevonden. Controleer je keuze.", "New team found. Check your selection.").into();
+                    return;
                 }
-                if let Some(u) = s.understanding {
-                    self.understanding = Some(u);
-                }
-                if let Some(f) = s.human_flags {
-                    self.human_flags = Some(f);
-                }
-                if self.connected {
-                    self.teams = s.teams;
-                }
-                if let Some(r) = s.kept {
+                if let Some(r) = &s.kept {
                     let n = r.get("players").and_then(|v| v.as_u64()).unwrap_or(0);
                     let text = t!(
                         format!("Tactisch begrip teruggezet naar 100 % voor {n} spelers (FM had het laten zakken)."),
@@ -439,14 +525,14 @@ impl LiveState {
                 if let Some(u) = s.untested {
                     self.untested_build = u;
                 }
-                if !s.message.is_empty() || was != self.connected {
+                if !s.message.is_empty() || was != self.connected || ((mode_changed || self.status_error || self.allow_untested) && !self.read_only() && !s.error && s.kept.is_none() && self.connected) {
                     self.status = if s.message.is_empty() { t!("Verbonden met FM27.", "Connected to FM27.").into() } else { s.message };
                     self.status_error = s.error;
                 }
             }
         }
         if let Some(rx) = &self.tactics_rx {
-            if let Ok(r) = rx.try_recv() {
+            if let Some(r) = receive(rx, Err) {
                 self.tactics_rx = None;
                 match r.and_then(|v| serde_json::from_value::<crate::tactics::Data>(v).map_err(|e| e.to_string())) {
                     Ok(d) => {
@@ -458,7 +544,7 @@ impl LiveState {
             }
         }
         if let Some(rx) = &self.aux_rx {
-            if let Ok((kind, r)) = rx.try_recv() {
+            if let Some((kind, r)) = receive(rx, |e| (Aux::Clubs, Err(e))) {
                 self.aux_rx = None;
                 match (kind, r) {
                     (Aux::Clubs, Ok(Value::Array(a))) => self.sell.clubs = a,
@@ -502,8 +588,16 @@ impl LiveState {
             }
         }
         if let Some(rx) = &self.train_rx {
-            if let Ok((wrote, auto, r)) = rx.try_recv() {
+            if let Some((wrote, auto, r)) = receive(rx, |e| (false, self.auto_in_flight.is_some(), Err(e))) {
                 self.train_rx = None;
+                if auto {
+                    let now = Instant::now();
+                    self.last_auto_probe = Some(now);
+                    if let Some(probed) = self.auto_in_flight.take() {
+                        let date = r.as_ref().ok().and_then(|o| o.today).unwrap_or(probed);
+                        self.last_auto_run = Some((now, date));
+                    }
+                }
                 self.last_check = Some(chrono::Local::now());
                 match r {
                     Ok(o) => {
@@ -539,6 +633,10 @@ impl LiveState {
                             };
                             self.train_error = false;
                         }
+                        if auto && self.train_error {
+                            self.train_error = false;
+                            self.train_status.clear();
+                        }
                         self.training = Some(o);
                     }
                     Err(e) => {
@@ -553,19 +651,82 @@ impl LiveState {
         }
         // verbinding bijhouden: elke 20 s (of meteen als er een socket is maar nog geen verbinding)
         let due = self.last_poll.is_none_or(|t| t.elapsed().as_secs() >= if self.connected { 20 } else { 5 });
-        if due && !self.busy() && agent::module_ready() {
+        let check = due && !self.busy() && !self.sell_busy();
+        let ready = check && agent::module_ready();
+        if check && !ready && self.connected {
+            self.connected = false;
+            self.club = None;
+            self.build.clear();
+            self.pid = None;
+            self.allow_untested = false;
+            self.clear_team();
+            self.status = t!("Verbinding met FM verbroken.", "Disconnected from FM.").into();
+            self.status_error = false;
+        } else if ready {
             self.last_poll = Some(Instant::now());
             self.refresh(ctx, "", None);
         }
-        // nieuwe effectiveness → komende weken opnieuw plannen
-        // automatische modus: alle komende weken volgens plan houden. FM bouwt een week opnieuw op als
-        // de wedstrijden erin veranderen (loting, verplaatsing); dat zetten we hier weer recht.
+        // automatische modus: controleer de datum vóór het plannen, en controleer af en toe
+        // ook op een ongewijzigde datum (FM kan de week opnieuw opbouwen).
         let read_only = self.untested_build && !self.allow_untested;
         // een testopname (FM27_SNAPSHOT) mag nooit iets in FM veranderen
         let snapshot = std::env::var_os("FM27_SNAPSHOT").is_some();
-        if auto && !snapshot && self.connected && !read_only && !self.busy() && self.last_auto.is_none_or(|t| t.elapsed().as_secs() >= 8) {
-            self.last_auto = Some(Instant::now());
-            self.training_job(ctx, eff, settings, true, false, true);
+        let auto_allowed = auto && eff.ready() && !snapshot && self.connected && !read_only;
+        if let Some(rx) = &self.auto_probe_rx {
+            match rx.try_recv() {
+                Ok(date) => {
+                    self.auto_probe_rx = None;
+                    let run_date = match self.last_auto_run {
+                        Some((at, _)) if at.elapsed().as_secs() >= 120 => date,
+                        Some((_, last_date)) => date.filter(|d| *d != last_date),
+                        None => date,
+                    };
+                    if auto_allowed && !self.busy() {
+                        if let Some(date) = run_date {
+                            // Bij een mislukte opdracht telt de gemeten datum om herhaling te beperken.
+                            self.auto_in_flight = Some(date);
+                            self.training_job(ctx, eff, settings, true, false, true);
+                        }
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.auto_probe_rx = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
         }
+        if auto_allowed && !self.busy() && self.last_auto_probe.is_none_or(|t| t.elapsed().as_secs() >= 8) {
+            self.last_auto_probe = Some(Instant::now());
+            let (tx, rx) = mpsc::channel();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let date = agent::request(json!({"cmd": "game_date"})).ok().and_then(|v| {
+                    NaiveDate::from_yo_opt(v.get("year")?.as_i64()? as i32, v.get("doy")?.as_u64()? as u32)
+                });
+                let _ = tx.send(date);
+                ctx.request_repaint();
+            });
+            self.auto_probe_rx = Some(rx);
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disconnected_worker_reports_failure_instead_of_waiting() {
+        let (tx, rx) = mpsc::channel::<Result<(), String>>();
+        assert_eq!(receive(&rx, Err), None);
+        drop(tx);
+        assert!(receive(&rx, Err).unwrap().is_err());
+    }
+
+    #[test]
+    fn stale_team_selection_is_not_a_match() {
+        let teams = json!({"managers":[{"selected":true,"club_uid":2}],"teams":[{"selected":true,"index":0}]});
+        assert!(selection_matches(&teams, (Some(2), Some(0))));
+        assert!(!selection_matches(&teams, (Some(3), Some(0))));
+        assert!(!selection_matches(&teams, (Some(2), Some(1))));
     }
 }

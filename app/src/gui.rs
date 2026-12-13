@@ -1,7 +1,7 @@
 //! De app: zijbalk + pagina's. Alle teksten via `t!` (NL/EN), alle stijl via `theme`.
 
 use anyhow::{Result, anyhow};
-use chrono::{Duration, NaiveDate, Weekday};
+use chrono::{Datelike, Duration, NaiveDate, Weekday};
 use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke, Ui, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -36,6 +36,9 @@ pub fn run() -> Result<()> {
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/icon_256.png")).unwrap_or_default()),
         ..Default::default()
     };
+    // Onder Wine/Proton: omweg voor de tekenteller-fout die de gebeurtenislus liet rondraaien (zie wine.rs)
+    #[cfg(windows)]
+    crate::wine::install();
     eframe::run_native(
         "FM27 Trainer",
         options,
@@ -56,9 +59,6 @@ struct Settings {
     capture_delay: bool,
     #[serde(default = "yes")]
     auto_training: bool,
-    /// Aanpassen in FM toestaan op een build die nog niet live getest is.
-    #[serde(default)]
-    allow_untested: bool,
     /// Tactisch begrip op 100 % houden zolang de app open is (FM laat het wekelijks zakken).
     #[serde(default)]
     keep_understanding: bool,
@@ -79,7 +79,7 @@ struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { lang: i18n::detect(), rate: 1.17, capture_delay: true, auto_training: true, allow_untested: false, keep_understanding: false, auto_read: false, auto_read_secs: 10, manager_club: None, training_team: None, planner: PlannerSettings::default() }
+        Settings { lang: i18n::detect(), rate: 1.17, capture_delay: true, auto_training: true, keep_understanding: false, auto_read: false, auto_read_secs: 10, manager_club: None, training_team: None, planner: PlannerSettings::default() }
     }
 }
 
@@ -124,7 +124,15 @@ enum PlanTab {
     Season,
 }
 
-type AnalysisResult = Result<(vision::Analysis, String), String>;
+type AnalysisResult = Result<Reading, String>;
+
+/// Uitkomst van een uitlezing.
+enum Reading {
+    Fresh(vision::Analysis, String, Option<NaiveDate>),
+    /// automatisch uitlezen: FM zag er hetzelfde uit als de vorige keer, er is niets gelezen
+    /// (`true`: de vorige keer was een volledige Breakdown)
+    Unchanged(bool),
+}
 
 struct App {
     page: Page,
@@ -158,6 +166,8 @@ struct App {
     tactic_pick: Option<usize>,
     tactics_asked: bool,
     frames: u32,
+    close_with_fm: bool,
+    seen_fm: bool,
 }
 
 impl App {
@@ -221,6 +231,8 @@ impl App {
                 l
             },
             frames: 0,
+            close_with_fm: cfg!(windows) && std::env::args_os().any(|arg| arg == "--proton"),
+            seen_fm: false,
         }
     }
 
@@ -275,17 +287,34 @@ impl App {
 
     fn start_analysis(&mut self, ctx: &egui::Context, file: Option<PathBuf>) {
         let (tx, rx) = mpsc::channel();
-        let delay = self.settings.capture_delay && file.is_none() && !self.auto_pending;
+        let auto = self.auto_pending;
+        let delay = self.settings.capture_delay && file.is_none() && !auto;
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
             if delay && cfg!(target_os = "macos") {
                 let _ = std::process::Command::new("open").args(["-b", "com.SportsInteractive.FootballManager27"]).status();
                 std::thread::sleep(std::time::Duration::from_millis(1500));
             }
-            let res: AnalysisResult = match file {
-                Some(p) => vision::analyze_file(&p).map(|(a, _)| (a, p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default())).map_err(|e| format!("{e:#}")),
-                None => vision::analyze_screen().map(|(a, _)| (a, t!("FM27-scherm", "FM27 screen").to_string())).map_err(|e| format!("{e:#}")),
+            let screen = || t!("FM27-scherm", "FM27 screen").to_string();
+            let mut res: AnalysisResult = match file {
+                Some(p) => vision::analyze_file(&p).map(|(a, _)| Reading::Fresh(a, p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), None)).map_err(|e| format!("{e:#}")),
+                // automatisch: zonder focus te verplaatsen, en alleen lezen als het scherm veranderd is
+                None if auto => vision::analyze_screen_auto()
+                    .map(|r| match r {
+                        vision::AutoRead::Unchanged { complete } => Reading::Unchanged(complete),
+                        vision::AutoRead::Read(a) => Reading::Fresh(a, screen(), None),
+                    })
+                    .map_err(|e| format!("{e:#}")),
+                None => vision::analyze_screen().map(|(a, _)| Reading::Fresh(a, screen(), None)).map_err(|e| format!("{e:#}")),
             };
+            // De game kan seconden bezig zijn. Wacht daar nooit op in de UI-thread.
+            if let Ok(Reading::Fresh(_, _, date)) = &mut res {
+                if agent::module_ready() {
+                    *date = agent::request(json!({"cmd":"game_date"})).ok().and_then(|v| {
+                        NaiveDate::from_yo_opt(v["year"].as_i64()? as i32, v["doy"].as_u64()? as u32)
+                    });
+                }
+            }
             let _ = tx.send(res);
             ctx2.request_repaint();
         });
@@ -297,37 +326,46 @@ impl App {
 
     fn poll_analysis(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.analysis_rx else { return };
-        if let Ok(res) = rx.try_recv() {
+        if let Some(res) = crate::live::receive(rx, Err) {
             self.analysis_rx = None;
             let _ = ctx;
             let auto = std::mem::take(&mut self.auto_pending);
             match res {
                 // automatisch: alleen een volledige, zekere uitlezing telt, en alleen als er iets veranderd is
-                Ok((a, _)) if auto && (a.gauges.len() < 17 || a.components.len() < 4 || a.gauges.iter().any(|g| g.doubt)) => {
+                Ok(Reading::Unchanged(true)) => {
+                    self.auto_note = t!(format!("geen verandering ({})", chrono::Local::now().format("%H:%M:%S")), format!("no change ({})", chrono::Local::now().format("%H:%M:%S"))).to_string();
+                }
+                Ok(Reading::Unchanged(false)) => {
                     self.auto_note = t!("wacht op de Breakdown in FM", "waiting for the Breakdown in FM").to_string();
                 }
-                Ok((a, _)) if auto && same_values(&self.eff, &a.to_effectiveness("")) => {
+                Ok(Reading::Fresh(a, _, _)) if auto && (a.gauges.len() < 17 || a.components.len() < 4 || a.gauges.iter().any(|g| g.doubt)) => {
+                    self.auto_note = t!("wacht op de Breakdown in FM", "waiting for the Breakdown in FM").to_string();
+                }
+                Ok(Reading::Fresh(a, _, _)) if auto && self.eff.ready() && same_values(&self.eff, &a.to_effectiveness("")) => {
                     self.auto_note = t!(format!("geen verandering ({})", chrono::Local::now().format("%H:%M:%S")), format!("no change ({})", chrono::Local::now().format("%H:%M:%S"))).to_string();
                 }
                 Err(_) if auto => {
                     self.auto_note = t!("wacht op de Breakdown in FM", "waiting for the Breakdown in FM").to_string();
                 }
-                Ok((a, src)) => {
+                Ok(Reading::Fresh(a, src, date)) => {
                     if auto {
                         self.auto_note = t!(format!("bijgewerkt ({})", chrono::Local::now().format("%H:%M:%S")), format!("updated ({})", chrono::Local::now().format("%H:%M:%S"))).to_string();
                     }
                     let src_is_screen = src == t!("FM27-scherm", "FM27 screen");
                     let when = chrono::Local::now().format("%d-%m %H:%M");
                     self.eff = a.to_effectiveness(&format!("{src} · {when}"));
-                    // spel-datum erbij, zodat de app weet hoe oud de meting in speltijd is
-                    if let Ok(v) = agent::request(json!({"cmd": "game_date"})) {
-                        let (y, d) = (v.get("year").and_then(|x| x.as_i64()), v.get("doy").and_then(|x| x.as_u64()));
-                        if let (Some(y), Some(d)) = (y, d) {
-                            self.eff.game_date = NaiveDate::from_yo_opt(y as i32, d as u32);
-                        }
-                    }
+                    self.eff.game_date = date;
+                    self.live.invalidate_plan();
                     let _ = crate::save_effectiveness(&self.eff);
-                    let mut msg = t!(format!("{} van 17 meters gelezen.", a.gauges.len()), format!("Read {} of 17 gauges.", a.gauges.len())).to_string();
+                    let mut msg = t!(
+                        format!("{} van 17 meters en {} van 4 balken gelezen.", a.gauges.len(), a.components.len()),
+                        format!("Read {} of 17 gauges and {} of 4 bars.", a.gauges.len(), a.components.len())
+                    );
+                    if !a.missing.is_empty() {
+                        msg.push_str(t!(" Controleer ook ", " Also check "));
+                        msg.push_str(&a.missing.iter().map(|f| f.label()).collect::<Vec<_>>().join(", "));
+                        msg.push('.');
+                    }
                     if !a.lang.starts_with("english") {
                         msg.push_str(&format!(" (FM: {})", a.lang));
                     }
@@ -369,7 +407,7 @@ impl App {
             .show(ctx, |ui| {
                 // haarlijn tussen zijbalk en inhoud
                 let edge = ui.max_rect().expand2(vec2(14.0, 20.0));
-                ui.painter().vline(edge.right() - 0.5, edge.y_range(), Stroke::new(1.0, theme::BORDER));
+                ui.painter().vline(edge.right() - 0.5, edge.y_range(), Stroke::new(1.0_f32, theme::BORDER));
                 ui.horizontal(|ui| {
                     Frame::new().fill(theme::ACCENT).corner_radius(CornerRadius::same(11)).inner_margin(Margin::same(7)).show(ui, |ui| {
                         ui.label(theme::ic(icon::SOCCER_BALL).size(20.0).color(Color32::WHITE));
@@ -400,7 +438,12 @@ impl App {
                     ui.add_space(2.0);
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    ui.label(theme::faint(format!("v{}", env!("CARGO_PKG_VERSION"))));
+                    ui.horizontal(|ui| {
+                        ui.label(theme::faint(format!("v{}", env!("CARGO_PKG_VERSION"))));
+                        if ui.available_width() > 100.0 && ctx.screen_rect().height() < 740.0 {
+                            donate(ui, true);
+                        }
+                    });
                     ui.add_space(6.0);
                     let mut lang = self.settings.lang;
                     if theme::segmented(ui, &mut lang, &[(Lang::Nl, "Nederlands"), (Lang::En, "English")]) {
@@ -408,12 +451,18 @@ impl App {
                         i18n::set(lang);
                         self.save_settings();
                     }
-                    ui.add_space(10.0);
-                    Frame::new().fill(theme::SURFACE).stroke(Stroke::new(1.0, theme::BORDER)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(12)).show(ui, |ui| {
+                    if ctx.screen_rect().height() >= 740.0 {
+                        ui.add_space(8.0);
+                        donate(ui, false);
+                    }
+                    ui.add_space(8.0);
+                    Frame::new().fill(theme::SURFACE).stroke(Stroke::new(1.0_f32, theme::BORDER)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(12)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             let (c, txt) = if !agent::LIVE_SUPPORTED {
                                 (theme::TEXT_FAINT, t!("Live: alleen macOS", "Live: macOS only"))
+                            } else if self.live.connected && self.live.read_only() {
+                                (theme::WARNING, t!("Verbonden · alleen lezen", "Connected · read-only"))
                             } else if self.live.connected {
                                 (theme::SUCCESS, t!("Verbonden met FM27", "Connected to FM27"))
                             } else {
@@ -435,7 +484,7 @@ impl App {
             return;
         }
         let (c, ic) = if error { (theme::DANGER, icon::WARNING) } else { (theme::INFO, icon::CHECK_CIRCLE) };
-        Frame::new().fill(theme::tint(c, 0.12)).stroke(Stroke::new(1.0, theme::tint(c, 0.4))).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+        Frame::new().fill(theme::tint(c, 0.12)).stroke(Stroke::new(1.0_f32, theme::tint(c, 0.4))).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.label(theme::ic(ic).color(c));
@@ -452,6 +501,9 @@ impl App {
                 ui.label(theme::h2(t!("Live in FM is niet beschikbaar op dit systeem", "Live in FM is not available on this system")));
                 ui.label(theme::dim(t!("Uitlezen, planning en export werken wel.", "Reading, planning and export do work.")));
                 return;
+            }
+            if !self.live.build.is_empty() {
+                ui.label(theme::dim(&self.live.build));
             }
             let windows = cfg!(windows);
             ui.horizontal(|ui| {
@@ -495,9 +547,13 @@ impl App {
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                let start = if windows { t!("Start FM27", "Start FM27") } else { t!("Start FM met module", "Start FM with module") };
+                let start = if windows { t!("Start via Steam", "Start via Steam") } else { t!("Start FM met module", "Start FM with module") };
                 if theme::primary_button(ui, icon::PLAY, start, !self.live.busy()).clicked() {
-                    self.live.start_fm(ctx);
+                    self.live.start_fm(ctx, agent::start_fm);
+                }
+                #[cfg(windows)]
+                if !crate::wine::running_under_wine() && theme::button(ui, icon::PLAY, "Xbox / Game Pass", !self.live.busy()).clicked() {
+                    self.live.start_fm(ctx, agent::start_game_pass);
                 }
                 if theme::button(ui, icon::ARROW_COUNTER_CLOCKWISE, t!("Opnieuw verbinden", "Reconnect"), !self.live.busy()).clicked() {
                     self.live.refresh(ctx, t!("verbinden", "connect"), None);
@@ -515,7 +571,7 @@ impl App {
         let subtitle = if self.has_data() {
             t!(format!("Laatst uitgelezen: {}", self.eff.source), format!("Last read: {}", self.eff.source))
         } else {
-            t!("Open in FM27 de Breakdown van Tactical Effectiveness en lees hem uit.", "Open the Tactical Effectiveness Breakdown in FM27 and read it.").to_string()
+            t!("Vier onderdelen en 17 factoren uit FM27.", "Four components and 17 key factors from FM27.").to_string()
         };
         let busy = self.analysis_rx.is_some();
         let mut read = false;
@@ -567,7 +623,7 @@ impl App {
                     ui.label(t!("Screenshot (PNG):", "Screenshot (PNG):"));
                     ui.add(egui::TextEdit::singleline(&mut self.image_path).hint_text("/…/breakdown.png").desired_width(420.0));
                     if theme::button(ui, "", t!("Lees", "Read"), !busy && !self.image_path.trim().is_empty()).clicked() {
-                        let p = PathBuf::from(self.image_path.trim().trim_matches('\''));
+                        let p = PathBuf::from(self.image_path.trim().trim_matches(['\'', '"']));
                         self.start_analysis(ctx, Some(p));
                     }
                 });
@@ -577,40 +633,117 @@ impl App {
         let (msg, err) = (self.status.clone(), self.status_error);
         self.status_line(ui, &msg, err);
 
+        if !self.has_data() && !self.edit_mode {
+            theme::welcome(ui);
+            ui.add_space(16.0);
+            if theme::button(ui, icon::PENCIL_SIMPLE, t!("Waarden handmatig invoeren", "Enter values manually"), !busy).clicked() {
+                self.eff.factors.clear();
+                self.eff.components.clear();
+                self.eff.needs_review = true;
+                self.edit_mode = true;
+            }
+            ui.add_space(18.0);
+            if !self.live.connected {
+                self.status_line(ui, &self.live.status, self.live.status_error);
+                self.connect_card(ui, ctx);
+            }
+            return;
+        }
+        if self.eff.needs_review || !self.eff.complete() {
+            ui.horizontal_wrapped(|ui| {
+                let missing = Factor::ALL.iter().filter(|&&f| !self.eff.has(f)).count();
+                if missing > 0 {
+                    ui.label(theme::dim(t!(
+                        format!("Nog {missing} van 17 waarden invullen. Je kunt ook een nieuwe opname maken."),
+                        format!("{missing} of 17 values missing. Fill in the gaps or read the screen again.")
+                    )));
+                    if !self.edit_mode && theme::button(ui, icon::PENCIL_SIMPLE, t!("Invullen", "Fill in values"), !busy).clicked() {
+                        self.edit_mode = true;
+                    }
+                } else {
+                    ui.label(theme::dim(t!("Controleer de meters en berekende gemiddelden voor de training.", "Check the gauges and calculated averages before training.")));
+                }
+                if missing == 0 && theme::button(ui, icon::CHECK_CIRCLE, t!("Waarden bevestigen", "Confirm values"), !busy).clicked() {
+                    self.eff.needs_review = false;
+                    self.eff.uncertain.clear();
+                    let _ = crate::save_effectiveness(&self.eff);
+                    self.edit_mode = false;
+                    self.status.clear();
+                    self.live.invalidate_plan();
+                }
+            });
+            ui.add_space(8.0);
+        }
+
         // onderdelen
         ui.columns(4, |cols| {
             for (i, c) in Component::ALL.iter().enumerate() {
                 let v = self.eff.component(*c);
                 let col = theme::rgb(level_color(v));
                 let ic = [icon::TARGET, icon::SOCCER_BALL, icon::USERS_THREE, icon::EYE][i];
-                theme::stat_tile(&mut cols[i], ic, c.label(), &format!("{v:.0}"), level_name(v), col, Some(v));
+                let measured = self.eff.components.iter().any(|(key, _)| key == c);
+                let complete = Factor::ALL.iter().filter(|f| f.component() == *c).all(|&f| self.eff.has(f));
+                if !measured && !complete {
+                    theme::stat_tile(&mut cols[i], ic, c.label(), "—", t!("onvolledig", "incomplete"), theme::TEXT_FAINT, None);
+                } else {
+                    let sub = if measured { level_name(v) } else { t!("berekend", "calculated") };
+                    theme::stat_tile(&mut cols[i], ic, c.label(), &format!("{v:.0}"), sub, col, Some(v));
+                }
             }
         });
         ui.add_space(14.0);
 
-        // factors per onderdeel
         let mut changed = false;
-        ui.columns(4, |cols| {
+        ui.horizontal(|ui| {
+            ui.label(theme::h2(t!("Details", "Breakdown")));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.checkbox(&mut self.edit_mode, t!("Waarden handmatig aanpassen", "Adjust values manually"));
+            });
+        });
+        // Tien tactische factoren links en de overige zeven per onderdeel rechts.
+        ui.columns(2, |cols| {
             for (i, c) in Component::ALL.iter().enumerate() {
-                let ui = &mut cols[i];
+                let ui = &mut cols[usize::from(i != 0)];
                 theme::card(ui, |ui| {
-                    ui.label(theme::caps(c.label()));
-                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(theme::ic([icon::TARGET, icon::SOCCER_BALL, icon::USERS_THREE, icon::EYE][i]).size(18.0).color(theme::ACCENT_HI));
+                        ui.label(theme::label_strong(c.label()));
+                    });
+                    ui.add_space(4.0);
                     for f in Factor::ALL.iter().filter(|f| f.component() == *c) {
                         let v = self.eff.get(*f);
-                        theme::metric_row(ui, f.label(), v, theme::rgb(level_color(v)));
+                        let missing = !self.eff.has(*f);
+                        if missing {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(theme::dim(f.label()));
+                                theme::pill(ui, t!("ontbreekt", "missing"), theme::WARNING);
+                            });
+                            ui.add_space(8.0);
+                        } else {
+                            let label = if self.eff.uncertain.contains(f) {
+                                format!("{} · {}", f.label(), t!("nakijken", "check"))
+                            } else {
+                                f.label().to_string()
+                            };
+                            theme::metric_row(ui, &label, v, theme::rgb(level_color(f.goodness(v))));
+                        }
                         if self.edit_mode {
-                            let mut nv = v;
-                            if ui.add(egui::Slider::new(&mut nv, 0.0..=100.0).show_value(false)).changed() && (nv - v).abs() > 0.01 {
-                                self.eff.set(*f, nv);
-                                changed = true;
-                            }
+                            ui.horizontal_wrapped(|ui| {
+                                let mut nv = v;
+                                let moved = ui.add(egui::Slider::new(&mut nv, 0.0..=100.0).integer()).changed();
+                                // De schuif begint op 50. Die waarde moet ook direct te kiezen zijn.
+                                if moved || (missing && theme::small_button(ui, t!("Kies 50", "Use 50"), true).clicked()) {
+                                    self.eff.set(*f, nv);
+                                    changed = true;
+                                }
+                            });
                         }
                     }
                 });
             }
         });
         if changed {
+            self.live.invalidate_plan();
             self.eff.components.clear();
             if !self.eff.source.ends_with('*') {
                 self.eff.source = format!("{} *", if self.eff.source.is_empty() { t!("handmatig", "manual") } else { &self.eff.source });
@@ -620,9 +753,9 @@ impl App {
             self.year.clear();
         }
         ui.add_space(4.0);
-        ui.checkbox(&mut self.edit_mode, t!("Waarden handmatig aanpassen", "Adjust values manually"));
         ui.add_space(10.0);
 
+        if !self.eff.ready() { return; }
         // prioriteiten
         theme::card(ui, |ui| {
             ui.horizontal(|ui| {
@@ -633,7 +766,7 @@ impl App {
             for (f, v) in self.eff.weakest().into_iter().take(6) {
                 ui.horizontal(|ui| {
                     ui.add_sized(vec2(250.0, 20.0), egui::Label::new(theme::label_strong(f.label())));
-                    theme::pill(ui, &format!("{v:.0} · {}", level_name(v)), theme::rgb(level_color(v)));
+                    theme::pill(ui, &format!("{v:.0} · {}", f.rating_name(v)), theme::rgb(level_color(f.goodness(v))));
                     ui.add(egui::Label::new(theme::dim(f.advice())).wrap());
                 });
                 ui.add_space(4.0);
@@ -645,17 +778,17 @@ impl App {
 
     fn page_training(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let connected = agent::LIVE_SUPPORTED && self.live.connected;
-        let can = connected && !self.live.busy();
+        let can = connected && !self.live.busy() && self.eff.ready() && !self.edit_mode;
         let (mut view, mut write) = (false, false);
         theme::page_header(
             ui,
             "Training",
             t!(
-                "FM27 Trainer plant je training op je zwakste gebieden en houdt hem in FM's kalender vast.",
-                "FM27 Trainer plans your training on your weakest areas and keeps it in FM's calendar."
+                "Plan rond wedstrijden en je zwakste gebieden.",
+                "Plan around fixtures and your weakest areas."
             ),
             |ui| {
-                if theme::primary_button(ui, icon::LIGHTNING, t!("Zet training nu in FM", "Apply training now"), can).clicked() {
+                if theme::primary_button(ui, icon::LIGHTNING, t!("Zet training nu in FM", "Apply training now"), can && !self.live.read_only()).clicked() {
                     write = true;
                 }
                 if theme::button(ui, icon::EYE, t!("Bekijk plan", "Preview"), can).clicked() {
@@ -672,6 +805,12 @@ impl App {
         if view {
             self.live.training(ctx, &self.eff, &self.settings.planner, false, false);
         }
+        if !connected || self.live.read_only() || self.live.status_error {
+            self.status_line(ui, &self.live.status, self.live.status_error);
+        }
+        if self.live.national() {
+            ui.label(theme::dim(t!("Nationale ploeg · alleen beschikbare interlandsessies.", "National team · only available international sessions.")));
+        }
         let (m, e) = (self.live.train_status.clone(), self.live.train_error);
         self.status_line(ui, &m, e);
         // testhulp: FM27_TEAMS_JSON=<bestand> toont de keuze zonder verbinding
@@ -680,15 +819,15 @@ impl App {
             self.live.teams = std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok());
         }
         if connected || demo.is_some() {
-            self.team_picker(ui, ctx);
+            ui.add_enabled_ui(!self.live.busy() && !self.live.sell_busy(), |ui| self.team_picker(ui, ctx));
         }
 
         // ---- statusblok: automatisch bijhouden
         let auto = self.settings.auto_training;
-        let accent = if auto && connected { theme::SUCCESS } else { theme::WARNING };
+        let accent = if auto && connected && self.eff.ready() && !self.live.read_only() { theme::SUCCESS } else { theme::WARNING };
         Frame::new()
             .fill(theme::tint(accent, 0.10))
-            .stroke(Stroke::new(1.0, theme::tint(accent, 0.45)))
+            .stroke(Stroke::new(1.0_f32, theme::tint(accent, 0.45)))
             .corner_radius(CornerRadius::same(14))
             .inner_margin(Margin::same(18))
             .show(ui, |ui| {
@@ -705,14 +844,15 @@ impl App {
                             ui.label(RichText::new(if auto { t!("AAN", "ON") } else { t!("UIT", "OFF") }).strong().color(accent));
                         });
                         let text = if !connected {
-                            t!(
-                                "Werkt zodra FM met de module draait (zie hieronder).",
-                                "Works once FM runs with the module (see below)."
-                            )
+                            t!("Laad een save om te verbinden.", "Load a save to connect.")
+                        } else if !self.eff.ready() || self.edit_mode {
+                            t!("Lees of bevestig eerst de waarden in Overzicht.", "Read or confirm the values on Overview first.")
+                        } else if self.live.read_only() {
+                            t!("Alleen lezen. Bekijk de instellingen voor Live in FM.", "Read-only. See Live in FM under Settings.")
                         } else if auto {
                             t!(
-                                "FM's assistent plant elke week de komende 1–2 weken opnieuw in. FM27 Trainer controleert elke 8 seconden en zet afwijkingen terug naar jouw plan. Laat de app open terwijl je speelt.",
-                                "FM's assistant re-plans the next 1–2 weeks every week. FM27 Trainer checks every 8 seconds and puts any change back on your plan. Keep the app open while you play."
+                                "De app controleert de speldatum elke 8 seconden. Hij werkt je planning bij op een nieuwe speeldag en minstens elke twee minuten.",
+                                "The app checks the date every 8 seconds and updates training on a new game day or after two minutes."
                             )
                         } else {
                             t!(
@@ -766,6 +906,10 @@ impl App {
                 }
             });
             step_card(&mut cols[1], 2, icon::TARGET, t!("Plannen", "Plan"), |ui| {
+                if !self.eff.ready() {
+                    ui.label(theme::dim(t!("Lees of bevestig eerst je meting in Overzicht.", "Read or confirm your values on Overview first.")));
+                    return;
+                }
                 ui.label(theme::dim(t!("Extra aandacht voor:", "Extra focus on:")));
                 for (f, v) in self.eff.weakest().into_iter().filter(|(f, _)| f.is_tactical_area()).take(3) {
                     theme::pill(ui, &format!("{} · {v:.0}", f.label()), theme::rgb(level_color(v)));
@@ -823,7 +967,7 @@ impl App {
         ui.add_space(14.0);
 
         let Some(o) = self.live.training.clone() else {
-            if !self.live.busy() {
+            if can && !self.live.train_error {
                 self.live.training(ctx, &self.eff, &self.settings.planner, false, false);
             }
             return;
@@ -914,6 +1058,10 @@ impl App {
         });
         ui.add_space(14.0);
         if let Some((club, team)) = pick {
+            self.settings.keep_understanding = false;
+            self.live.keep_understanding = false;
+            self.settings.auto_training = false;
+            self.tactics_asked = false;
             self.settings.manager_club = club;
             self.settings.training_team = team;
             self.save_settings();
@@ -932,6 +1080,10 @@ impl App {
             },
         );
         self.plan_tab = tab;
+        if self.has_data() && !self.eff.ready() {
+            ui.label(theme::dim(t!("Controleer eerst de meting in Overzicht.", "Review the reading on Overview first.")));
+            return;
+        }
         let (m, e) = (self.status.clone(), self.status_error);
         self.status_line(ui, &m, e);
         match self.plan_tab {
@@ -1101,7 +1253,7 @@ impl App {
     // -------------------------------------------------------------------- club
 
     fn page_club(&mut self, ui: &mut Ui, ctx: &egui::Context) {
-        let busy = self.live.busy();
+        let busy = self.live.busy() || self.live.sell_busy() || self.live.read_only();
         let connected = self.live.connected;
         let name = self.live.club_name().unwrap_or_else(|| "Club".into());
         let mut action: Option<(String, Value)> = None;
@@ -1114,7 +1266,7 @@ impl App {
                 if theme::button(ui, icon::ARROW_COUNTER_CLOCKWISE, t!("Ongedaan maken", "Undo"), connected && !busy).clicked() {
                     action = Some((t!("ongedaan maken", "undo").into(), json!({"cmd": "undo"})));
                 }
-                if theme::button(ui, icon::FLOPPY_DISK, t!("Backup saves", "Back up saves"), !busy).clicked() {
+                if theme::button(ui, icon::FLOPPY_DISK, t!("Backup saves", "Back up saves"), !self.live.busy()).clicked() {
                     backup = true;
                 }
             },
@@ -1217,7 +1369,7 @@ impl App {
                     for (key, label, hint) in rows {
                         let mut on = hf.as_ref().and_then(|v| v.get(key)).and_then(|v| v.as_bool()).unwrap_or(false);
                         ui.horizontal(|ui| {
-                            if theme::toggle(ui, &mut on).changed() && connected && !busy {
+                            if ui.add_enabled_ui(connected && !busy, |ui| theme::toggle(ui, &mut on)).inner.changed() {
                                 let mut m = serde_json::Map::new();
                                 m.insert("cmd".into(), Value::String("set_human_flags".into()));
                                 m.insert(key.into(), Value::Bool(on));
@@ -1244,7 +1396,7 @@ impl App {
     // -------------------------------------------------------------------- selectie
 
     fn page_squad(&mut self, ui: &mut Ui, ctx: &egui::Context) {
-        let busy = self.live.busy();
+        let busy = self.live.busy() || self.live.sell_busy() || self.live.read_only();
         let connected = self.live.connected;
         let injured = self.live.squad.iter().filter(|p| p.get("injuries").and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty())).count();
         let banned = self.live.squad.iter().filter(|p| p.get("bans").and_then(|v| v.as_u64()).unwrap_or(0) > 0).count();
@@ -1270,6 +1422,12 @@ impl App {
             self.connect_card(ui, ctx);
             return;
         }
+        if self.settings.training_team.is_some() {
+            ui.label(theme::dim(t!(
+                "Tactisch begrip geldt voor het gekozen trainingsteam. Spelersacties hieronder gelden voor het eerste elftal.",
+                "Tactical understanding applies to your selected training team. Player actions below apply to the first team."
+            )));
+        }
         // tactisch begrip (FM: Tactical Understanding), te maximaliseren zoals FM's in-game editor dat kan
         let tu = self.live.understanding.clone();
         let tu_players: std::collections::HashMap<u64, f32> = tu
@@ -1290,6 +1448,9 @@ impl App {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(theme::h2(t!("Tactisch begrip", "Tactical understanding")));
+                    if self.settings.training_team.is_some() {
+                        ui.label(theme::dim(t!("Voor het gekozen trainingsteam. De spelerslijst hieronder blijft het eerste elftal.", "For the selected training team. The player list below stays with the first team.")));
+                    }
                     ui.add(
                         egui::Label::new(theme::faint(t!(
                             "Hoe goed de selectie je huidige tactiek kent, per onderdeel (gemiddelde van de spelers). Maximaliseren doet wat de in-game editor van FM doet: alles naar 100 %.",
@@ -1332,7 +1493,7 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let keep = self.settings.keep_understanding;
-                if theme::toggle(ui, &mut self.settings.keep_understanding).changed() {
+                if ui.add_enabled_ui(!busy, |ui| theme::toggle(ui, &mut self.settings.keep_understanding)).inner.changed() {
                     self.save_settings();
                 }
                 ui.label(theme::label_strong(t!("Op 100 % houden", "Keep at 100%")));
@@ -1880,7 +2041,7 @@ impl App {
                         ),
                         _ => t!("Verkoop", "Sell").to_string(),
                     };
-                    if theme::primary_button(ui, icon::HANDSHAKE, &label, ready && !busy).clicked() {
+                    if theme::primary_button(ui, icon::HANDSHAKE, &label, ready && !busy && !self.live.read_only()).clicked() {
                         confirm = key;
                     }
                     if self.live.sell_busy() {
@@ -2093,7 +2254,7 @@ impl App {
                         ),
                         _ => t!("Koop", "Buy").to_string(),
                     };
-                    if theme::primary_button(ui, icon::USER_PLUS, &label, ready && !busy).clicked() {
+                    if theme::primary_button(ui, icon::USER_PLUS, &label, ready && !busy && !self.live.read_only()).clicked() {
                         confirm = key;
                     }
                     if self.live.sell_busy() {
@@ -2237,6 +2398,10 @@ impl App {
                     .wrap(),
                 );
                 ui.add_space(6.0);
+                dirty |= ui.checkbox(&mut self.settings.planner.ball_work,
+                    t!("Wissel aanvallende, verdedigende en balbezittraining af", "Rotate attacking, defensive and possession ball work")).changed();
+                dirty |= ui.checkbox(&mut self.settings.planner.more_individual,
+                    t!("Meer individuele ontwikkeling", "More individual development")).changed();
                 dirty |= ui
                     .checkbox(&mut self.settings.planner.no_tactical, t!("Geen tactische sessies", "No tactical sessions"))
                     .changed();
@@ -2252,30 +2417,30 @@ impl App {
         ui.add_space(14.0);
         if agent::LIVE_SUPPORTED {
             theme::card(ui, |ui| {
-                ui.label(theme::h2(t!("Live in FM", "Live in FM")));
+                ui.label(theme::h2("Live in FM"));
+                if !self.live.build.is_empty() {
+                    ui.label(theme::dim(&self.live.build));
+                }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    let mut on = self.settings.allow_untested;
-                    if theme::toggle(ui, &mut on).changed() {
-                        self.settings.allow_untested = on;
+                    let mut on = self.live.allow_untested;
+                    let enabled = self.live.connected && self.live.untested_build && !self.live.busy() && !self.live.sell_busy();
+                    if ui.add_enabled_ui(enabled, |ui| theme::toggle(ui, &mut on)).inner.changed() {
                         self.live.allow_untested = on;
-                        dirty = true;
-                        if self.live.connected {
-                            self.live.refresh(ui.ctx(), "", None);
-                        }
+                        self.live.refresh(ui.ctx(), "", None);
                     }
                     ui.label(RichText::new(t!("Aanpassen op een niet-geteste FM-versie", "Allow changes on an untested FM build")).strong());
                 });
                 ui.add(egui::Label::new(theme::dim(t!(
-                    "FM27 Trainer past alleen iets aan op FM-versies die het kent (Steam op Windows en Mac, Game Pass / Xbox-app op Windows). Op andere versies (na een FM-update, of bijvoorbeeld Epic) staat de app op alleen lezen. Kloppen club, budget en selectie in de app met wat FM laat zien? Dan kun je aanpassen hier toestaan. Elke wijziging wordt eerst gecontroleerd, kan ongedaan worden gemaakt en blijft pas bewaard als je in FM opslaat. Maak eerst een backup van je save.",
-                    "FM27 Trainer only changes things on FM builds it knows (Steam on Windows and Mac, Game Pass / Xbox app on Windows). On other builds (after an FM update, or Epic for example) the app is read-only. Do club, budget and squad in the app match what FM shows? Then you can allow changes here. Every change is checked first, can be undone and only sticks once you save in FM. Back up your save first."
+                    "Een nieuwe FM-versie begint in de leesmodus. Controleer team, datum en selectie en maak een back-up van je save. Met deze schakelaar sta je wijzigingen toe voor deze verbinding, inclusief automatische training als die aanstaat.",
+                    "New FM builds start in read-only mode. Check your team, date and squad and back up your save. This switch allows changes for this connection, including automatic training if enabled."
                 )))
                 .wrap());
                 if self.live.connected {
                     ui.add_space(4.0);
                     let (c, txt) = if !self.live.untested_build {
                         (theme::SUCCESS, t!("Deze FM-versie is getest.", "This FM build is tested."))
-                    } else if self.settings.allow_untested {
+                    } else if self.live.allow_untested {
                         (theme::WARNING, t!("Niet-geteste FM-versie: aanpassen toegestaan.", "Untested FM build: changes allowed."))
                     } else {
                         (theme::WARNING, t!("Niet-geteste FM-versie: alleen lezen.", "Untested FM build: read-only."))
@@ -2320,9 +2485,7 @@ impl App {
             )))
             .wrap());
             ui.add_space(6.0);
-            if theme::button(ui, icon::HEART, t!("Doneer via Ko-fi", "Donate on Ko-fi"), true).clicked() {
-                open_path(std::path::Path::new(DONATE_URL));
-            }
+            donate(ui, false);
         });
         ui.add_space(14.0);
         theme::card(ui, |ui| {
@@ -2334,6 +2497,7 @@ impl App {
             .wrap());
         });
         if dirty {
+            self.live.invalidate_plan();
             self.save_settings();
             self.week_plan = None;
             self.year.clear();
@@ -2343,6 +2507,15 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Alleen de trainer die door de Proton-launcher gestart is sluit met FM.
+        if self.close_with_fm {
+            if agent::fm_running() {
+                self.seen_fm = true;
+            } else if self.seen_fm {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+        }
         self.snapshot(ctx);
         self.poll_analysis(ctx);
         // automatisch uitlezen: niet tijdens handmatig aanpassen en nooit tijdens een testopname
@@ -2356,10 +2529,18 @@ impl eframe::App for App {
             self.auto_pending = true;
             self.start_analysis(ctx, None);
         }
-        self.live.allow_untested = self.settings.allow_untested;
         self.live.choice = (self.settings.manager_club, self.settings.training_team);
         self.live.keep_understanding = self.settings.keep_understanding;
-        self.live.tick(ctx, &self.eff, &self.settings.planner, self.settings.auto_training);
+        self.live.tick(ctx, &self.eff, &self.settings.planner, self.settings.auto_training && !self.edit_mode && (self.analysis_rx.is_none() || self.auto_pending));
+        if self.live.choice != (self.settings.manager_club, self.settings.training_team) {
+            (self.settings.manager_club, self.settings.training_team) = self.live.choice;
+            self.settings.auto_training = false;
+            self.settings.keep_understanding = false;
+            self.save_settings();
+        }
+        if !self.live.connected {
+            self.tactics_asked = false;
+        }
         self.sidebar(ctx);
         egui::CentralPanel::default()
             .frame(Frame::new().fill(theme::BG).inner_margin(Margin { left: 28, right: 28, top: 24, bottom: 16 }))
@@ -2375,6 +2556,15 @@ impl eframe::App for App {
                     ui.set_opacity(0.25 + 0.75 * t);
                     ui.add_space(8.0 * (1.0 - t));
                     match self.page {
+                        Page::Club | Page::Squad | Page::Sell | Page::Tactics if self.live.national() => {
+                            theme::card(ui, |ui| {
+                                ui.label(theme::h2(t!("Nationale ploeg", "National team")));
+                                ui.label(theme::dim(t!("Deze pagina is alleen voor clubs. Je kunt wel de interlandtraining plannen.", "This page is for clubs. You can still plan national team training.")));
+                                if theme::primary_button(ui, icon::BARBELL, "Training", true).clicked() {
+                                    self.page = Page::Training;
+                                }
+                            });
+                        }
                         Page::Overview => self.page_overview(ui, ctx),
                         Page::Training => self.page_training(ui, ctx),
                         Page::Planning => self.page_planning(ui),
@@ -2399,7 +2589,18 @@ impl eframe::App for App {
 
 // ------------------------------------------------------------------------ helpers
 
-/// Donatiepagina (knop op Instellingen).
+fn donate(ui: &mut Ui, compact: bool) {
+    let label = if compact { "Ko-fi" } else { t!("Doneer via Ko-fi", "Donate on Ko-fi") };
+    let coral = Color32::from_rgb(255, 139, 128);
+    let button = egui::Button::new(theme::icon_label(icon::HEART, label,
+        egui::FontId::new(if compact { 13.0 } else { 16.0 }, theme::bold()), theme::BG))
+        .corner_radius(10).fill(coral).stroke(Stroke::NONE)
+        .min_size(if compact { vec2(86.0, 28.0) } else { vec2(ui.available_width().min(274.0), 46.0) });
+    if ui.add(button).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(DONATE_URL).clicked() {
+        open_path(std::path::Path::new(DONATE_URL));
+    }
+}
+
 const DONATE_URL: &str = "https://ko-fi.com/semhiel";
 
 fn open_path(p: &std::path::Path) {
@@ -2495,7 +2696,7 @@ fn week_card(ui: &mut Ui, w: &live_training::WeekPreview, today: Option<NaiveDat
                 let ui = &mut cols[d];
                 let date = w.start + Duration::days(d as i64);
                 let past = today.is_some_and(|t| date <= t);
-                ui.label(theme::caps(i18n::weekday_short(d)));
+                ui.label(theme::caps(i18n::weekday_short(date.weekday().num_days_from_monday() as usize)));
                 ui.label(theme::faint(i18n::date_short(date)));
                 // wat FM wilde: nu afwijkend (wordt aangepast) of eerder teruggezet
                 let differs = w.current[d] != w.planned[d];

@@ -48,7 +48,7 @@ pub fn module_ready() -> bool {
     }
     #[cfg(windows)]
     {
-        fm27_agent::fm_pid().is_some()
+        fm_running()
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
@@ -88,7 +88,17 @@ fn pgrep(name: &str) -> bool {
 pub fn fm_running() -> bool {
     #[cfg(windows)]
     {
-        fm27_agent::fm_pid().is_some()
+        use std::{sync::Mutex, time::{Duration, Instant}};
+        static RUNNING: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+        let mut cache = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, running)) = *cache {
+            if at.elapsed() < Duration::from_secs(2) {
+                return running;
+            }
+        }
+        let running = fm27_agent::fm_pid().is_some();
+        *cache = Some((Instant::now(), running));
+        running
     }
     #[cfg(not(windows))]
     {
@@ -119,7 +129,6 @@ fn agent_source() -> Option<PathBuf> {
         dir.join("libfm27_agent.dylib"),
         dir.join("../Resources/libfm27_agent.dylib"),
         dir.join("../release/libfm27_agent.dylib"),
-        dir.join("libfm27_agent.dylib"),
     ] {
         if c.exists() {
             return Some(c);
@@ -155,6 +164,42 @@ pub fn start_fm() -> Result<String> {
     .into())
 }
 
+/// Start de lokaal geïnstalleerde pc-editie via het startmenu-item van het pakket.
+/// De pakketfamilie is stabiel tussen updates. Het pad en de app-id hoeven dat niet te zijn.
+#[cfg(windows)]
+pub fn start_game_pass() -> Result<String> {
+    use windows::Management::Deployment::PackageManager;
+    use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
+    use windows::core::HSTRING;
+    if fm_running() {
+        return Ok(crate::t!("FM27 draait al. Laad je save.", "FM27 is already running. Load your save.").into());
+    }
+    const FAMILY: &str = "SportsInteractive.FootballManager27_5w3tn6tb6stnm";
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let launch = || -> windows::core::Result<bool> {
+        let packages = PackageManager::new()?.FindPackagesByUserSecurityIdPackageFamilyName(
+            &HSTRING::new(), &HSTRING::from(FAMILY),
+        )?;
+        for package in packages {
+            let entries = package.GetAppListEntriesAsync()?.join()?;
+            if entries.Size()? == 1 {
+                return entries.GetAt(0)?.LaunchAsync()?.join();
+            }
+        }
+        Ok(false)
+    };
+    let result = launch();
+    unsafe { RoUninitialize() };
+    if result.unwrap_or(false) {
+        Ok(crate::t!("Game Pass gestart. Laad je save.", "Game Pass launched. Load your save.").into())
+    } else {
+        anyhow::bail!("{}", crate::t!(
+            "Start de geïnstalleerde pc-versie van FM27 in de Xbox-app en laad je save. Cloud Gaming wordt niet ondersteund.",
+            "Start the installed PC edition of FM27 in the Xbox app and load a save. Cloud Gaming is unsupported."
+        ))
+    }
+}
+
 /// Start FM27 met de module. FM mag nog niet draaien; Steam moet open en ingelogd zijn.
 #[cfg(target_os = "macos")]
 pub fn start_fm() -> Result<String> {
@@ -164,14 +209,15 @@ pub fn start_fm() -> Result<String> {
     let exe = fm_executable().ok_or_else(|| anyhow!("Football Manager 27 not found"))?;
     let src = agent_source().ok_or_else(|| anyhow!("libfm27_agent.dylib not found next to the app"))?;
     std::fs::create_dir_all(crate::data_dir())?;
-    let dst = crate::data_dir().join("fm27_agent.dylib");
-    std::fs::copy(&src, &dst).context("copy module")?;
-    // een gedownloade (gequarantaineerde) kopie mag FM gewoon laden
-    let _ = Command::new("xattr").args(["-d", "com.apple.quarantine"]).arg(&dst).stderr(Stdio::null()).status();
+    // Laad de ondertekende module direct uit de bundel. Nooit een mogelijk nog geladen
+    // bibliotheek overschrijven bij twee snelle startpogingen.
+    let src = src.canonicalize().context("FM27 module")?;
     let _ = std::fs::remove_file(socket_path());
 
     if !pgrep("steam_osx") {
-        let _ = Command::new("open").args(["-g", "-a", "Steam"]).status();
+        if !Command::new("open").args(["-g", "-a", "Steam"]).status()?.success() {
+            bail!("{}", crate::t!("Open Steam en log in.", "Open Steam and sign in."));
+        }
         for _ in 0..90 {
             if pgrep("steam_osx") {
                 break;
@@ -180,17 +226,37 @@ pub fn start_fm() -> Result<String> {
         }
         std::thread::sleep(Duration::from_secs(8)); // inloggen
     }
-    Command::new(&exe)
-        .env("DYLD_INSERT_LIBRARIES", &dst)
+    if !pgrep("steam_osx") || fm_running() {
+        bail!("{}", crate::t!("Controleer of Steam draait en FM27 afgesloten is.", "Check that Steam is running and FM27 is closed."));
+    }
+    let log = std::fs::File::create(crate::data_dir().join("launch.log"))?;
+    let mut child = Command::new(&exe)
+        .env("DYLD_INSERT_LIBRARIES", &src)
         .env("SteamAppId", STEAM_APP_ID)
         .env("SteamGameId", STEAM_APP_ID)
         .current_dir(exe.parent().unwrap_or(&exe))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(log)
         .process_group(0)
         .spawn()
         .context("start FM27")?;
+    // Een geslaagde spawn zegt niets over dyld of Steam. Wacht tot de module luistert.
+    let mut ready = false;
+    for _ in 0..120 {
+        if let Some(status) = child.try_wait()? {
+            bail!("{}", crate::t!(
+                format!("FM27 stopte tijdens het starten ({status}). Controleer Steam en open launch.log via Instellingen → Open app-map."),
+                format!("FM27 exited during launch ({status}). Check Steam and open launch.log in Settings → Open app folder.")
+            ));
+        }
+        if socket_path().exists() && ping() { ready = true; break; }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    std::thread::spawn(move || { let _ = child.wait(); });
+    if !ready {
+        bail!("{}", crate::t!("FM27 draait, maar de module reageert niet. Zie launch.log in de app-map.", "FM27 is running but the module did not respond. See launch.log in the app folder."));
+    }
     Ok(crate::t!(
         "FM27 wordt gestart met de module. Laad je save; de app verbindt vanzelf.",
         "FM27 is starting with the module. Load your save; the app connects automatically."
@@ -204,11 +270,14 @@ pub fn backup_saves() -> Result<PathBuf> {
     let mut saves: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&games)?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "fm"))
+        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("fm")))
         .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
         .collect();
+    if saves.is_empty() {
+        anyhow::bail!("{} {}", crate::t!("Geen lokale saves gevonden in", "No local saves found in"), games.display());
+    }
     saves.sort_by(|a, b| b.0.cmp(&a.0));
-    let dir = crate::export::output_dir().join("backups").join(chrono::Local::now().format("%Y-%m-%d %H.%M").to_string());
+    let dir = crate::export::output_dir().join("backups").join(chrono::Local::now().format("%Y-%m-%d %H.%M.%S%.3f").to_string());
     std::fs::create_dir_all(&dir)?;
     for (_, p) in saves.iter().take(2) {
         std::fs::copy(p, dir.join(p.file_name().unwrap_or_default()))?;

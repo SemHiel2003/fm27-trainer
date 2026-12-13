@@ -166,6 +166,7 @@ pub fn dispatch(req: &Value) -> Result<Value, String> {
                 "statics": game::statics_source(),
                 "platform": if mem::abi() == mem::Abi::Msvc { "windows" } else { "macos" },
                 "untested_writes": game::allow_untested(),
+                "reads": mem::read_count(),
             }))
         }
         "allow_untested" => {
@@ -193,11 +194,12 @@ pub fn dispatch(req: &Value) -> Result<Value, String> {
             game::inspire(&uids(req), morale, clear).map(|n| json!({"players": n}))
         }
         "game_date" => game::game_date().map(|d| json!(d)),
-        "training_weeks" => game::training_weeks().map(|(today, w)| json!({"today": today, "weeks": w})),
+        "training_weeks" => game::training_weeks().map(|(today, w, national)| json!({"today": today, "weeks": w, "national": national})),
         "set_week" => {
             let start: game::FmDate = serde_json::from_value(req.get("start").cloned().ok_or("start ontbreekt")?).map_err(|e| e.to_string())?;
             let days: Vec<[u16; 3]> = serde_json::from_value(req.get("days").cloned().ok_or("days ontbreekt")?).map_err(|e| e.to_string())?;
-            game::set_week(start, &days).map(|n| json!({"days": n}))
+            let original = req.get("original").cloned().map(serde_json::from_value).transpose().map_err(|e| e.to_string())?;
+            game::set_week(start, &days, req.get("addr").and_then(Value::as_str), original).map(|n| json!({"days": n}))
         }
         "undo" => game::undo_last().map(|l| json!({"undone": l})),
         "human_flags" => game::human_flags().map(|f| json!(f)),
@@ -230,7 +232,7 @@ pub fn dispatch(req: &Value) -> Result<Value, String> {
         }
         // ---- onderzoek (alleen lezen) -------------------------------------------------
         "chain" => game::chain().map(|c| {
-            json!({"human": format!("{:#x}", c.human), "contract": format!("{:#x}", c.contract), "team": format!("{:#x}", c.team), "club": format!("{:#x}", c.club), "finance": format!("{:#x}", c.finance)})
+            json!({"human": format!("{:#x}", c.human), "contract": format!("{:#x}", c.contract), "team": format!("{:#x}", c.team), "club": format!("{:#x}", c.club), "finance": c.finance.map(|f| format!("{f:#x}"))})
         }),
         "discover" => game::discover_report(),
         "census" => {

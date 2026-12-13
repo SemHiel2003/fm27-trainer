@@ -12,6 +12,8 @@ mod planner;
 mod tactics;
 mod theme;
 mod vision;
+#[cfg(windows)]
+mod wine;
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
@@ -58,7 +60,7 @@ fn save_effectiveness(e: &Effectiveness) -> Result<()> {
 fn print_analysis(a: &vision::Analysis) {
     for g in &a.gauges {
         let doubt = if g.doubt { format!("  ?? vulling {:.0} % past niet bij tint {:.0}°", g.fill * 100.0, g.hue) } else { String::new() };
-        println!("{:<36} {:>5.1}  ({}){doubt}", g.factor.label(), g.score, model::level_name(g.score));
+        println!("{:<36} {:>5.1}  ({}){doubt}", g.factor.label(), g.score, g.factor.rating_name(g.score));
     }
     for (c, v) in &a.components {
         println!("[{}] {:.1}", c.label(), v);
@@ -73,6 +75,11 @@ fn print_analysis(a: &vision::Analysis) {
 
 fn cli(args: &[String]) -> Result<bool> {
     match args.get(1).map(String::as_str) {
+        #[cfg(target_os = "macos")]
+        Some("--vision-ocr") => {
+            vision::vision_worker(args.get(2).map(String::as_str))?;
+            Ok(true)
+        }
         Some("analyze") => {
             let (a, lines) = match args.get(2).filter(|a| !a.starts_with("--")) {
                 Some(p) => vision::analyze_file(Path::new(p))?,

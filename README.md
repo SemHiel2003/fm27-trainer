@@ -12,6 +12,7 @@
 <p align="center">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-13%2B-000?logo=apple">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%2F11-0078D4?logo=windows">
+  <img alt="Linux via Steam Proton" src="https://img.shields.io/badge/Linux-Steam%20Proton-26374b?logo=linux">
   <img alt="FM27" src="https://img.shields.io/badge/Football%20Manager-27-c8102e">
   <img alt="Rust" src="https://img.shields.io/badge/built%20with-Rust-dea584?logo=rust">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-7c6cff">
@@ -26,13 +27,14 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/training.png" alt="Training page: the coming weeks planned on your weakest tactical areas" width="92%">
+  <img src="docs/images/overview.png" alt="FM27 Trainer 0.2.9 · Tactical Effectiveness" width="95%">
 </p>
+<h2 align="center"><a href="https://ko-fi.com/semhiel">♥  Support FM27 Trainer on Ko-fi</a></h2>
 
 ---
 
 FM27 introduced **Tactical Effectiveness**: four areas (Tactical Understanding, Player Ability, Player Buy-In,
-Next Match Info) and 17 key factors that all have to go up through training and management. FM27 Trainer
+Next Match Info) and 17 key factors. For Tactical Complexity a lower value is better. FM27 Trainer
 reads those values from your game, works out a training plan aimed at your weakest areas, and writes it
 straight into FM's training calendar, week after week.
 
@@ -41,15 +43,14 @@ straight into FM's training calendar, week after week.
 **Read Tactical Effectiveness.** Open the *Breakdown* in FM and press *Read FM screen*. The app captures the
 window, reads the labels with on-device OCR and measures all 17 pie gauges and 4 bars.
 
-<p align="center"><img src="docs/images/overview.png" alt="Overview with the four components and 17 key factors" width="88%"></p>
+<p align="center"><img src="docs/images/welcome.png" alt="First run and screen reading" width="88%"></p>
 
-**Automatic training, straight into FM.** *Apply training in FM* plans every upcoming week around your real
+**Automatic training, straight into FM.** *Apply training now* plans every upcoming week around your real
 fixtures and writes the sessions into FM's own calendar. The rhythm comes from Sports Interactive's own presets:
 recovery after a match, match preparation the day before, conditioning in pre-season. The tactical slots go to
 your weakest areas. Match and travel days are left to FM, and nothing on or before today is touched.
 FM's assistant re-plans the next one or two weeks every week (and whenever fixtures change), so
-*Keep training on plan automatically* checks every few seconds while the app is open and puts any change
-back. The activity log shows exactly what FM wanted and what was restored.
+*Keep training on plan automatically* checks for a new game date every 8 seconds and rechecks the plan after two minutes on the same date. The activity log shows exactly what FM wanted and what was restored.
 
 **Club tools.** Set the transfer and wage budget, heal injuries, lift suspensions, and bring morale back to the
 top. Every change can be undone, and it only sticks once you save in FM.
@@ -84,32 +85,19 @@ live on the Mac; on Windows only in simulation so far.
 
 Step by step, with what to do when the app does not connect: **[Getting started guide](docs/GUIDE.md)**.
 
-### macOS
+| Platform | Download | Launch |
+|---|---|---|
+| Windows 10/11 | [Windows ZIP](https://github.com/SemHiel2003/fm27-trainer/releases/latest/download/FM27-Trainer-Windows.zip) | Extract the ZIP. Choose **Start via Steam** or **Xbox / Game Pass** for the locally installed PC game. |
+| macOS 13+ | [Universal DMG](https://github.com/SemHiel2003/fm27-trainer/releases/latest/download/FM27-Trainer-macOS.dmg) | Drag to Applications, open Steam, quit FM and use **Start FM with module**. |
+| Linux | [Steam Proton package](https://github.com/SemHiel2003/fm27-trainer/releases/latest/download/FM27-Trainer-Linux-Proton.tar.gz) | Follow the [Linux guide](docs/LINUX.md) for the launcher and screen reader. |
 
-1. Download [FM27-Trainer-macOS.dmg](../../releases/latest/download/FM27-Trainer-macOS.dmg) (always the latest version) and drag **FM27 Trainer** to *Applications*.
-2. First launch: allow **Screen Recording** (System Settings → Privacy & Security), so the app can read the Breakdown.
-3. For the live features: save and quit FM, click **Start FM with module** in the app (Steam must be open),
-   then load your save. The app connects by itself.
+**Version 0.2.9** recognises FM 27.2.0 on Steam (27154886) and PC Game Pass (0.9.2667.0).
+These builds start read-only pending live save testing. Check your team, date and squad and back up your
+save before enabling changes for this connection under *Settings → Live in FM*. Xbox console and Cloud
+Gaming are unsupported. See the [release notes](docs/releases/v0.2.9.md) for the test scope.
 
-> FM27 Trainer starts Football Manager itself, with a small module loaded alongside it. Starting FM from Steam
-> works too, but then only reading and planning are available.
-
-### Windows
-
-1. Download [FM27-Trainer-Windows.zip](../../releases/latest/download/FM27-Trainer-Windows.zip) (always the latest version), unzip it and run **FM27 Trainer.exe**. The
-   exe is not code-signed yet: if SmartScreen warns, click *More info → Run anyway*.
-2. Start FM27 as usual (or with *Start FM27* in the app) and load your save. The app reads `fm.exe` directly, so
-   there is nothing to install and no module to load.
-
-> Live-tested on the Steam build of November 2026 (26340721): reading, budgets, morale, injuries, training and
-> selling, each with undo. FM27 from the Xbox app / Game Pass (0.9.2409.0, the same update) is recognised too, with
-> the same checks; it has not been live-tested on Game Pass yet. The full release of 10 November and the update of
-> 12 November (Steam 26385295 and 26577676, Game Pass 0.9.2435.0) are recognised as well. The update of 17 November
-> (Steam 26620374) is live-tested on the Mac; on Windows the app finds the lists by itself (read-only until you
-> allow changes, not tested there yet). FM on an Xbox console
-> cannot be read: FM has to run on the same PC. After an FM patch the app keeps reading (it finds the game's lists
-> by itself) but is read-only until the new build has been checked; you can allow changes yourself in Settings
-> (back up your save first).
+Review and confirm incomplete readings before applying training. You can rotate ball work and add
+individual development in Settings. National managers have access to training with international sessions.
 
 ## How it works
 
@@ -124,7 +112,7 @@ More detail, including memory layouts and file formats: [docs/TECHNICAL.md](docs
 ## Safety
 
 - **Single-player only.** The app never touches online play.
-- **Verified builds only.** The module writes only on FM builds whose layout has been measured and tested. On an
+- **Read-only by default on new builds.** On an
   untested build (after an FM patch, until the new layout has been checked) it is read-only until you allow changes
   in Settings.
 - **Undo** for every change, and **Back up saves** with one click (`~/Documents/FM27 Trainer/backups`).
@@ -142,15 +130,11 @@ cargo run -p fm27-trainer  # run without bundling
 
 `release.sh` signs with the first *Developer ID Application* identity in your keychain and notarises when a
 `notarytool` profile named `fm27-notary` exists. The GitHub workflow in `.github/workflows/release.yml` builds
-the macOS DMG and a Windows zip for every `v*` tag.
+the Windows ZIP and Linux Proton package for `v*` tags. The macOS job also runs on tags when `MACOS_CI=true`.
+Use `FM27_LOCAL_ONLY=1 ./release.sh` for an ad-hoc local build without notarisation.
 
 Project layout: `app/` (the app: egui UI, OCR, planner, live client), `agent/` (the module that runs inside
 FM), `tools/` (scripts for FM's `.fmf` archives and binary JSON), `docs/`.
-
-## Support
-
-FM27 Trainer is free and stays free. If it saves you time and you want to give something back, you can
-[donate on Ko-fi](https://ko-fi.com/semhiel). Every feature works without it.
 
 ## Roadmap
 

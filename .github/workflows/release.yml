@@ -1,4 +1,4 @@
-# Bouwt FM27 Trainer voor macOS (universeel, ondertekend + genotariseerd) en Windows.
+# Bouwt FM27 Trainer voor macOS (universeel, ondertekend + genotariseerd), Windows en Linux (Proton).
 # Start bij een tag als v0.2.1 (met release-notes in docs/releases/v0.2.1.md), of met de hand (Actions → release → Run workflow).
 #
 # Secrets voor macOS-ondertekening (Settings → Secrets and variables → Actions):
@@ -29,12 +29,13 @@ jobs:
   # anders komt de Mac-versie uit ./release.sh op je eigen Mac (ondertekend en genotariseerd).
   macos:
     if: (github.event_name == 'push' && vars.MACOS_CI == 'true') || (github.event_name == 'workflow_dispatch' && inputs.platform != 'windows')
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: cargo test --locked --workspace
       - name: Certificaat in tijdelijke sleutelhanger
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
@@ -73,8 +74,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test -p fm27-agent
-      - run: cargo build --release -p fm27-trainer
+      - run: cargo test --locked --workspace
+      - run: cargo build --locked --release -p fm27-trainer
       - name: Inpakken
         shell: pwsh
         run: |
@@ -90,4 +91,37 @@ jobs:
         with:
           files: dist/FM27-Trainer-Windows.zip
           # release-notes: docs/releases/<tag>.md (maak dat bestand voor je de tag pusht)
+          body_path: docs/releases/${{ github.ref_name }}.md
+
+  linux-proton:
+    needs: windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: FM27-Trainer-Windows
+          path: dist
+      - name: Pakket bouwen en controleren
+        run: |
+          unzip -q dist/FM27-Trainer-Windows.zip -d dist
+          ./tools/package-linux.sh
+          tar -xzf dist/FM27-Trainer-Linux-Proton.tar.gz -C "$RUNNER_TEMP"
+          pkg="$RUNNER_TEMP/FM27-Trainer"
+          test -x "$pkg/fm27-trainer" && test -x "$pkg/fm27-launch"
+          bash -n "$pkg/fm27-trainer"
+          bash -n "$pkg/fm27-launch"
+          cmp "dist/FM27 Trainer.exe" "$pkg/FM27 Trainer.exe"
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-eng imagemagick
+          "$pkg/fm27-ocr-bridge" ocr app/testdata/breakdown_tu_steam26620374.png > "$RUNNER_TEMP/ocr.txt"
+          grep -i 'Passing Style' "$RUNNER_TEMP/ocr.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FM27-Trainer-Linux-Proton
+          path: dist/FM27-Trainer-Linux-Proton.tar.gz
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: dist/FM27-Trainer-Linux-Proton.tar.gz
           body_path: docs/releases/${{ github.ref_name }}.md

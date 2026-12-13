@@ -37,45 +37,42 @@ fn fm_date(v: &Value) -> Option<NaiveDate> {
     NaiveDate::from_yo_opt(v.get("year")?.as_i64()? as i32, v.get("doy")?.as_u64()? as u32)
 }
 
-fn codes(v: &Value) -> Vec<[u16; 3]> {
-    v.as_array()
-        .map(|a| {
-            a.iter()
-                .map(|d| {
-                    let x = |i: usize| d.get(i).and_then(|c| c.as_u64()).unwrap_or(0) as u16;
-                    [x(0), x(1), x(2)]
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Naam van het schema van een week: het record begint met een pointer naar een FM-string.
-/// Gelezen met de algemene leesopdracht, zodat dit ook met oudere modules werkt.
-fn week_name(addr: &str) -> Option<String> {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<HashMap<u64, String>>> = OnceLock::new();
-    let r = agent::request(json!({"cmd": "read", "addr": addr, "len": 8})).ok()?;
-    let b = hex_bytes(r.get("hex")?.as_str()?)?;
-    let ptr = u64::from_le_bytes(b.get(..8)?.try_into().ok()?);
-    if ptr == 0 {
+// Bescherm wedstrijd, reis en onbekende dagen. Een 600 is een geblokkeerd vak,
+// bijvoorbeeld vóór het begin van een interlandperiode of op een parttime trainingsdag.
+fn plan_day(cur: [u16; 3], slots: &[String; 3], national: bool) -> Option<[u16; 3]> {
+    if is_match_or_travel(&cur) || cur == [600; 3] || cur.iter().any(|c| model::session_by_code(*c).is_none()) {
         return None;
     }
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(n) = cache.lock().ok()?.get(&ptr) {
-        return Some(n.clone());
+    let mut next = cur;
+    for (i, slot) in slots.iter().enumerate() {
+        if cur[i] == 600 { continue; }
+        let Some(code) = model::session_code(slot) else { continue };
+        next[i] = match (national, code) {
+            (_, 0..=7 | 100..=108) => code,
+            (false, 200..=203 | 300..=304 | 400..=401) => code,
+            (true, 300) => 305, // Rest (IM)
+            (true, 301) => 306, // Recovery (IM)
+            (true, 302..=304) => 307, // Light Conditioning (IM)
+            _ => cur[i], // geen individuele ontwikkeling bij de nationale ploeg
+        };
     }
-    let r = agent::request(json!({"cmd": "read", "addr": format!("{ptr:#x}"), "len": 72})).ok()?;
-    let b = hex_bytes(r.get("hex")?.as_str()?)?;
-    let len = u32::from_le_bytes(b.get(..4)?.try_into().ok()?) as usize;
-    let name = String::from_utf8(b.get(4..4 + len)?.to_vec()).ok()?;
-    cache.lock().ok()?.insert(ptr, name.clone());
-    Some(name)
+    Some(next)
 }
 
-fn hex_bytes(s: &str) -> Option<Vec<u8>> {
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
+#[derive(serde::Deserialize)]
+struct Calendar {
+    today: Value,
+    #[serde(default)]
+    national: bool,
+    weeks: Vec<Week>,
+}
+
+#[derive(serde::Deserialize)]
+struct Week {
+    start: Value,
+    days: [[u16; 3]; 7],
+    name: Option<String>,
+    addr: String,
 }
 
 fn is_match_or_travel(d: &[u16; 3]) -> bool {
@@ -102,23 +99,25 @@ fn kind_for(start: NaiveDate) -> WeekKind {
 /// Rest") blijven van FM.
 pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &HashSet<NaiveDate>) -> Result<Outcome> {
     let data = agent::request(json!({"cmd": "training_weeks"})).context("training calendar")?;
-    let today = fm_date(&data["today"]).context("game date")?;
-    let weeks: Vec<(NaiveDate, Vec<[u16; 3]>, String)> = data["weeks"]
-        .as_array()
-        .context("weeks")?
-        .iter()
-        .filter_map(|w| Some((fm_date(&w["start"])?, codes(&w["days"]), w["addr"].as_str().unwrap_or("").to_string())))
-        .filter(|(_, d, _)| d.len() == 7)
-        .collect();
+    let Calendar { today, national, weeks } = serde_json::from_value(data).context("invalid training calendar")?;
+    let today = fm_date(&today).context("game date")?;
+    anyhow::ensure!(!weeks.is_empty(), "FM returned an empty calendar");
+    let mut settings = settings.clone();
+    if national {
+        settings.more_individual = false;
+        settings.ball_work = false;
+    }
 
     let mut out = Outcome { today: Some(today), ..Default::default() };
     let mut proj = eff.clone();
-    for (i, (start, cur, addr)) in weeks.iter().enumerate() {
+    for (i, week) in weeks.iter().enumerate() {
+        let start = &fm_date(&week.start).context("invalid week date")?;
+        let cur = week.days.to_vec();
         if *start + Duration::days(6) <= today {
             continue; // week is voorbij
         }
-        let name = week_name(addr).unwrap_or_default();
-        let rest = name.contains("Rest");
+        let name = week.name.clone().unwrap_or_default();
+        let rest = name.contains("Full Week of Rest") || cur.iter().flatten().all(|c| matches!(c, 300 | 305 | 600));
         if rest {
             out.weeks.push(WeekPreview {
                 start: *start,
@@ -137,13 +136,26 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
         for d in 0..7 {
             matches[d] = cur[d].contains(&500);
         }
-        let prev_sun = i > 0 && weeks[i - 1].1[6].contains(&500);
-        let next_mon = weeks.get(i + 1).is_some_and(|w| w.1[0].contains(&500));
+        let prev_sun = i > 0 && fm_date(&weeks[i - 1].start) == Some(*start - Duration::days(7)) && weeks[i - 1].days[6].contains(&500);
+        let next_mon = weeks.get(i + 1).is_some_and(|w| fm_date(&w.start) == Some(*start + Duration::days(7)) && w.days[0].contains(&500));
         let cw = CalendarWeek { start: *start, kind: kind_for(*start), matches, note: String::new() };
-        let plan = planner::plan_week(&cw, prev_sun, next_mon, &proj, settings, i as u32 + 1);
+        let plan = planner::plan_week(&cw, prev_sun, next_mon, &proj, &settings, i as u32 + 1);
+        let mut planned = cur.clone();
+        let mut editable = [false; 7];
+        for d in 0..7 {
+            let date = *start + Duration::days(d as i64);
+            if date > today {
+                if let Some(next) = plan_day(cur[d], &plan.days[d].slots, national) {
+                    editable[d] = true;
+                    planned[d] = next;
+                }
+            }
+        }
         // geschatte vooruitgang: de volgende week mikt op wat dan het zwakst is
         for f in crate::model::Factor::TACTICAL_AREAS {
-            let n = plan.targets.iter().find(|(x, _)| *x == f).map(|(_, n)| *n).unwrap_or(0);
+            let code = model::session_code(f.label());
+            let n = planned.iter().zip(editable).filter(|(_, active)| *active)
+                .flat_map(|(day, _)| day).filter(|&&slot| Some(slot) == code).count();
             let mut v = proj.get(f);
             for _ in 0..n {
                 v += settings.gain_per_session * (1.0 - v / 105.0).max(0.0);
@@ -154,27 +166,12 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
             proj.set(f, v);
         }
 
-        let mut planned = cur.clone();
-        let mut editable = [false; 7];
-        for d in 0..7 {
-            let date = *start + Duration::days(d as i64);
-            // een code die de app niet kent (leeg vak, nieuw soort dag) laat de module ook ongemoeid
-            editable[d] = date > today && !is_match_or_travel(&cur[d]) && cur[d].iter().all(|c| *c <= 600);
-            if !editable[d] {
-                continue;
-            }
-            for s in 0..3 {
-                if let Some(code) = model::session_code(&plan.days[d].slots[s]) {
-                    if code != 500 && code != 402 {
-                        planned[d][s] = code;
-                    }
-                }
-            }
-        }
         let mut written = 0;
-        if write && !skip.contains(start) && planned != *cur {
+        if write && !skip.contains(start) && planned != cur {
             let req = json!({
                 "cmd": "set_week",
+                "addr": week.addr,
+                "original": cur,
                 "start": {"year": start.year(), "doy": start.ordinal()},
                 "days": planned,
             });
@@ -230,10 +227,32 @@ pub fn short(code: u16) -> &'static str {
         401 => "Comm",
         402 => "Reis",
         500 => "MATCH",
+        600 => "—",
+        305 => "Rest",
+        306 => "Rec",
+        307 => "LCon",
         _ => "·",
     }
 }
 
 pub fn long(code: u16) -> String {
     model::session_by_code(code).map(str::to_string).unwrap_or_else(|| format!("code {code}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calendar_respects_blocked_slots_and_international_sessions() {
+        let slots = ["Individual Development".into(), "Recovery".into(), "Rest".into()];
+        assert_eq!(plan_day([305; 3], &slots, true), Some([305, 306, 305]));
+        assert_eq!(plan_day([600, 300, 300], &slots, false), Some([600, 301, 300]));
+        assert_eq!(plan_day([300; 3], &slots, false), Some([200, 301, 300]));
+        for code in [402, 500, 599, 600, 65535] {
+            assert_eq!(plan_day([code; 3], &slots, false), None);
+        }
+        let pink = ["Technical - Chance Creation".into(), "Transition - Press".into(), "Rest".into()];
+        assert_eq!(plan_day([300; 3], &pink, false), Some([300; 3]));
+    }
 }

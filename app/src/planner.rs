@@ -150,6 +150,10 @@ pub struct PlannerSettings {
     /// wie het tactisch begrip al op 100 % laat houden ("Op 100 % houden" op de Selectie-pagina).
     #[serde(default)]
     pub no_tactical: bool,
+    #[serde(default)]
+    pub more_individual: bool,
+    #[serde(default)]
+    pub ball_work: bool,
 }
 
 fn default_block() -> u32 {
@@ -158,7 +162,7 @@ fn default_block() -> u32 {
 
 impl Default for PlannerSettings {
     fn default() -> Self {
-        PlannerSettings { bonding_below: 60.0, set_pieces_every: 0, gain_per_session: 2.2, decay_per_week: 0.8, replan_every_weeks: 4, load: Load::Balanced, no_tactical: false }
+        PlannerSettings { bonding_below: 60.0, set_pieces_every: 0, gain_per_session: 2.2, decay_per_week: 0.8, replan_every_weeks: 4, load: Load::Balanced, no_tactical: false, more_individual: false, ball_work: false }
     }
 }
 
@@ -251,15 +255,12 @@ const MATCH_PREP_OOP: [&str; 3] = ["Defensive Block", "Defensive Positioning", "
 const SET_PIECES: [&str; 3] = ["Corners", "Free Kicks", "Penalties"];
 /// Spelersontwikkeling in plaats van tactische sessies (`no_tactical`), afwisselend aanvallend,
 /// verdedigend en balbezit.
-const DEVELOPMENT: [&str; 9] = [
+// Alleen deze ontwikkelsessies zijn zelfstandig in de kalender te kiezen. De subtypes
+// uit de speldata (204–228) tonen in FM als lege roze vakken.
+const DEVELOPMENT: [&str; 4] = [
     "Attacking Ball Work",
     "Defensive Ball Work",
     "Possession Ball Work",
-    "Technical - Chance Creation",
-    "Technical - Ground Defence",
-    "Technical - Ball Retention",
-    "Transition - Progress",
-    "Transition - Press",
     "Individual Development",
 ];
 
@@ -343,12 +344,23 @@ impl WeekState<'_> {
         if buy_in < self.settings.bonding_below && self.used("Team Bonding") + self.bonding_reserved < 2 {
             return self.take("Team Bonding");
         }
+        // Wissel de drie zelfstandige baltrainingen af, met behoud van de
+        // tactische sessies en de gereserveerde bonding na wedstrijden.
+        if self.settings.ball_work && !self.settings.no_tactical {
+            let name = DEVELOPMENT[..3].iter().min_by_key(|n| self.used(n)).unwrap();
+            return self.take(name);
+        }
         // erg lage tactical understanding: extra tactische sessie, anders individuele ontwikkeling
         let tu = (self.eff.phase_score(Phase::InPossession) + self.eff.phase_score(Phase::OutOfPossession)) / 2.0;
         if tu < 45.0 && !self.settings.no_tactical {
             if let Some(t) = self.pick_tactical(today) {
                 return t;
             }
+        }
+        if today.iter().any(|t| t == "Individual Development") || self.used("Individual Development") >= 7 {
+            let name = DEVELOPMENT[..3].iter().filter(|n| !today.iter().any(|t| t == *n))
+                .min_by_key(|n| self.used(n)).copied().unwrap_or("Rest");
+            return self.take(name);
         }
         self.take("Individual Development")
     }
@@ -452,6 +464,16 @@ pub fn plan_week(
             Load::Intense if *role == DayRole::PostMatch => plan[1] = Slot::Tactical,
             _ => {}
         }
+        // Een individuele sessie per trainingsdag. Vervang eerst de vrije plek, ook
+        // bij een lage teamgeest. Behoud de fysieke training en verplichte rust.
+        if settings.more_individual && *role == DayRole::Training && st.used("Individual Development") < 7 {
+            if let Some(i) = plan.iter().position(|s| matches!(s, Slot::Tactical)) {
+                plan[i] = Slot::Fixed("Individual Development");
+                if matches!(plan[2], Slot::Extra) && !settings.ball_work {
+                    plan[2] = Slot::Tactical;
+                }
+            }
+        }
         let mut today: Vec<String> = Vec::new();
         for slot in plan {
             let name = match slot {
@@ -496,7 +518,7 @@ pub fn plan_week(
 
     let mut notes = Vec::new();
     for (f, v) in eff.weakest().into_iter().filter(|(f, _)| !f.is_tactical_area()).take(4) {
-        if v < 50.0 {
+        if f.goodness(v) < 50.0 {
             notes.push(format!("{} ({:.0}): {}", f.label(), v, f.advice()));
         }
     }
@@ -623,10 +645,40 @@ mod tests {
             assert!(a.targets.is_empty());
             for (x, y) in a.days.iter().zip(&b.days) {
                 for n in &x.slots {
+                    assert!(!matches!(crate::model::session_code(n), Some(204..=228)), "empty pink session {n}");
                     assert!(crate::model::SESSIONS.iter().any(|s| s.name == n), "onbekende sessie {n}");
                 }
                 if matches!(x.role, DayRole::Match | DayRole::Recovery | DayRole::Holiday) {
                     assert_eq!(x.slots, y.slots, "{:?}", x.role);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ball_work_rotates_without_displacing_individual_development() {
+        let week = CalendarWeek { start: NaiveDate::from_ymd_opt(2027, 3, 15).unwrap(), kind: WeekKind::Season, matches: [false; 7], note: String::new() };
+        let settings = PlannerSettings { more_individual: true, ball_work: true, bonding_below: 0.0, ..Default::default() };
+        let plan = plan_week(&week, false, false, &Effectiveness::default(), &settings, 1);
+        for name in DEVELOPMENT {
+            assert!(plan.days.iter().flat_map(|day| &day.slots).any(|s| s == name), "{name}");
+        }
+        assert!(!plan.targets.is_empty());
+    }
+
+    #[test]
+    fn extra_individual_keeps_rest_and_conditioning() {
+        for kind in [WeekKind::PreSeasonEarly, WeekKind::Season] {
+            for no_tactical in [true, false] {
+                let week = CalendarWeek { start: NaiveDate::from_ymd_opt(2027, 3, 15).unwrap(), kind, matches: [false; 7], note: String::new() };
+                let settings = PlannerSettings { no_tactical, more_individual: true, ..Default::default() };
+                let plan = plan_week(&week, false, false, &Effectiveness::default(), &settings, 1);
+                for day in plan.days {
+                    let individual = day.slots.iter().filter(|n| *n == "Individual Development").count();
+                    assert_eq!(individual, usize::from(day.role == DayRole::Training));
+                    if day.role == DayRole::Training && kind.is_preseason() {
+                        assert!(day.slots[0].ends_with("Conditioning"));
+                    }
                 }
             }
         }
@@ -654,5 +706,26 @@ mod tests {
         for d in 0..6 {
             assert_eq!(hard.days[d].slots, normal.days[d].slots, "alleen de dag na de wedstrijd verandert");
         }
+    }
+
+    /// Tactical Complexity telt omgekeerd: 70 (ingewikkeld, bij FM oranje) is zwak en krijgt het advies,
+    /// 20 (eenvoudig) is sterk en krijgt niets. FM's eigen getal blijft wat getoond wordt.
+    #[test]
+    fn tactical_complexity_lower_is_better() {
+        let mut eff = Effectiveness::default();
+        eff.set(Factor::ManagerialSupport, 40.0);
+        eff.set(Factor::TacticalComplexity, 70.0);
+        let weakest = eff.weakest();
+        assert_eq!(weakest[0], (Factor::TacticalComplexity, 70.0), "70 complex = 30 goed, zwakker dan 40");
+        assert_eq!(weakest[1].0, Factor::ManagerialSupport);
+        let week = CalendarWeek { start: NaiveDate::from_ymd_opt(2027, 3, 15).unwrap(), kind: WeekKind::Season, matches: [false; 7], note: String::new() };
+        let notes = |e: &Effectiveness| plan_week(&week, false, false, e, &PlannerSettings::default(), 1).notes;
+        assert!(notes(&eff).iter().any(|n| n.starts_with("Tactical Complexity (70)")), "{:?}", notes(&eff));
+
+        eff.set(Factor::TacticalComplexity, 20.0);
+        assert_eq!(eff.weakest().last().unwrap().0, Factor::TacticalComplexity, "eenvoudig = sterkst");
+        assert!(!notes(&eff).iter().any(|n| n.contains("Tactical Complexity")), "{:?}", notes(&eff));
+        assert_eq!(Factor::TacticalComplexity.goodness(20.0), 80.0);
+        assert_eq!(Factor::ManagerialSupport.goodness(20.0), 20.0);
     }
 }

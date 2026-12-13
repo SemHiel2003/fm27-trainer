@@ -14,18 +14,24 @@ cd "$(dirname "$0")"
 export PATH="$HOME/.cargo/bin:$PATH"
 
 VERSION=$(grep -m1 '^version' app/Cargo.toml | cut -d'"' -f2)
-IDENTITY="${FM27_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | grep -m1 'Developer ID Application' | sed -E 's/.*"(.*)"/\1/' || true)}"
+# FM27_LOCAL_ONLY=1 maakt een lokale testbuild zonder certificaat of upload.
+if [ "${FM27_LOCAL_ONLY:-0}" = 1 ]; then
+  IDENTITY=""
+else
+  IDENTITY="${FM27_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | grep -m1 'Developer ID Application' | sed -E 's/.*"(.*)"/\1/' || true)}"
+fi
 PROFILE="${FM27_NOTARY_PROFILE:-fm27-notary}"
 # Bouwen en ondertekenen buiten iCloud/File Provider-mappen: die plakken Finder-kenmerken op
 # bestanden, en codesign weigert die ("resource fork, Finder information … not allowed").
-WORK="${TMPDIR:-/tmp}fm27-release"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/fm27-release.XXXXXXXX")
+trap 'rm -rf "$WORK"' EXIT
 APP="$WORK/FM27 Trainer.app"
 mkdir -p dist
 DMG="$PWD/dist/FM27-Trainer-macOS.dmg"
 
 echo "▸ FM27 Trainer $VERSION"
 for T in aarch64-apple-darwin x86_64-apple-darwin; do
-  cargo build --release -p fm27-trainer -p fm27-agent --target "$T"
+  cargo build --locked --release -p fm27-trainer -p fm27-agent --target "$T"
 done
 mkdir -p target/universal
 lipo -create -output target/universal/fm27-trainer \
@@ -34,7 +40,6 @@ lipo -create -output target/universal/libfm27_agent.dylib \
   target/aarch64-apple-darwin/release/libfm27_agent.dylib target/x86_64-apple-darwin/release/libfm27_agent.dylib
 
 echo "▸ app-bundel"
-rm -rf "$WORK"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/universal/fm27-trainer "$APP/Contents/MacOS/FM27 Trainer"
 cp target/universal/libfm27_agent.dylib "$APP/Contents/MacOS/libfm27_agent.dylib"
@@ -67,7 +72,7 @@ if [ -n "$IDENTITY" ]; then
   codesign --force --timestamp --options runtime --sign "$IDENTITY" "$APP/Contents/MacOS/libfm27_agent.dylib"
   codesign --force --timestamp --options runtime --sign "$IDENTITY" "$APP"
 else
-  echo "  geen Developer ID-certificaat gevonden: ad-hoc (alleen voor deze Mac)"
+  echo "  ad-hoc ondertekend voor lokaal gebruik"
   codesign --force --sign - "$APP/Contents/MacOS/libfm27_agent.dylib"
   codesign --force --sign - "$APP"
 fi
@@ -93,5 +98,4 @@ if [ -n "$IDENTITY" ]; then
     echo "  geen notarytool-profiel '$PROFILE': niet genotariseerd (zie bovenaan dit script)"
   fi
 fi
-rm -rf "$WORK"
 echo "✓ $DMG"
