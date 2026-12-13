@@ -1356,3 +1356,21 @@ fn failed_undo_is_atomic_and_retryable() {
     assert_eq!(i32_at(w.finance + 0x814), 850_000);
     assert_eq!(i32_at(transfer), 12_000_000);
 }
+
+#[test]
+fn steam_26797085_finance_diagnostic_and_reconnect() {
+    let _g = reset(Abi::Msvc);
+    let base = 0x1_2000_0000;
+    with(|s| s.images.push(Image { path: "game_plugin.dll".into(), id: Some("PE-6AFF57A2-1849A000".into()), start: base, end: base + 0x1849_A000, segments: Vec::new() }));
+    let w = build_world(&game::WIN, base, 0x587B900, Some(0x58268E0), 0x28);
+    assert!(call(json!({"cmd":"club"})).is_ok());
+    assert!(mem::sys::write_raw(w.finance + 0x864, &0.0f32.to_le_bytes()));
+    assert!(mem::sys::write_raw(w.finance + 0x7C4, &(-122_000i32).to_le_bytes()));
+    assert!(call(json!({"cmd":"club"})).is_ok());
+    assert!(mem::sys::write_raw(w.finance + 0x864, &f32::NAN.to_le_bytes()));
+    let failure = call(json!({"cmd":"club"})).unwrap_err();
+    assert!(failure.contains("finance=ticket range"), "{failure}");
+    assert!(!failure.contains("122000"));
+    assert!(mem::sys::write_raw(w.finance + 0x864, &45f32.to_le_bytes()));
+    assert_eq!(call(json!({"cmd":"club"})).unwrap()["transfer_budget"], -122_000);
+}

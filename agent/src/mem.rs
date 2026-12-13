@@ -326,7 +326,7 @@ pub fn find_in(start: u64, end: u64, needle: &[u8]) -> Vec<u64> {
 #[cfg(all(target_os = "macos", not(test)))]
 mod sys {
     use super::{Abi, Image, Region, Segment, c_string, read_bytes, u32_at, u64_at};
-    use std::ffi::{CStr, c_char};
+    use std::ffi::c_char;
 
     #[allow(non_upper_case_globals)]
     unsafe extern "C" {
@@ -374,9 +374,14 @@ mod sys {
             if name.is_null() {
                 continue;
             }
-            let path = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+            // dyld can unload an image while FM starts. Copy the path through a checked
+            // read, and discard this entry if dyld moved it while we looked it up.
+            let Some(path) = c_string(name as u64, 1024) else { continue };
             let header = unsafe { _dyld_get_image_header(i) } as u64;
             let slide = unsafe { _dyld_get_image_vmaddr_slide(i) } as i64 as u64;
+            if header == 0 || unsafe { _dyld_get_image_name(i) } != name
+                || unsafe { _dyld_get_image_header(i) } as u64 != header
+                || u32_at(header) != Some(0xFEEDFACF) { continue; }
             let Some(ncmds) = u32_at(header + 16) else { continue };
             let mut lc = header + 32;
             let mut segments = Vec::new();

@@ -153,6 +153,8 @@ fn addr(req: &Value, key: &str) -> Result<u64, String> {
 pub fn dispatch(req: &Value) -> Result<Value, String> {
     let cmd = req.get("cmd").and_then(|c| c.as_str()).unwrap_or("");
     match cmd {
+        // The launcher needs only a liveness check while FM is loading its libraries.
+        "hello" => Ok(json!({"version": VERSION, "pid": mem::pid()})),
         "ping" => {
             let (id, tested) = game::build();
             Ok(json!({

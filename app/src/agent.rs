@@ -59,11 +59,17 @@ pub fn module_ready() -> bool {
 /// Stuurt één opdracht naar de module en geeft `data` terug.
 #[cfg(target_os = "macos")]
 pub fn request(req: Value) -> Result<Value> {
+    request_timeout(req, Duration::from_secs(120))
+}
+
+#[cfg(target_os = "macos")]
+fn request_timeout(req: Value, timeout: Duration) -> Result<Value> {
     let mut s = UnixStream::connect(socket_path()).context(crate::t!(
         "module niet bereikbaar (draait FM27 met de module?)",
         "module not reachable (is FM27 running with the module?)", "módulo inacessível (o FM27 está rodando com o módulo?)"
     ))?;
-    s.set_read_timeout(Some(Duration::from_secs(120)))?;
+    s.set_read_timeout(Some(timeout))?;
+    s.set_write_timeout(Some(timeout))?;
     writeln!(s, "{req}")?;
     let mut line = String::new();
     BufReader::new(s).read_line(&mut line)?;
@@ -228,7 +234,8 @@ pub fn start_fm() -> Result<String> {
     if !pgrep("steam_osx") || fm_running() {
         bail!("{}", crate::t!("Controleer of Steam draait en FM27 afgesloten is.", "Check that Steam is running and FM27 is closed.", "Confira se a Steam está aberta e o FM27 está fechado."));
     }
-    let log = std::fs::File::create(crate::data_dir().join("launch.log"))?;
+    let mut log = std::fs::File::create(crate::data_dir().join("launch.log"))?;
+    writeln!(log, "FM27 Trainer {} · {} · starting FM via Steam", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH)?;
     let mut child = Command::new(&exe)
         .env("DYLD_INSERT_LIBRARIES", &src)
         .env("SteamAppId", STEAM_APP_ID)
@@ -236,7 +243,7 @@ pub fn start_fm() -> Result<String> {
         .current_dir(exe.parent().unwrap_or(&exe))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(log)
+        .stderr(log.try_clone()?)
         .process_group(0)
         .spawn()
         .context("start FM27")?;
@@ -244,15 +251,25 @@ pub fn start_fm() -> Result<String> {
     let mut ready = false;
     for _ in 0..120 {
         if let Some(status) = child.try_wait()? {
+            let _ = writeln!(log, "FM exited before module handshake: {status}");
             bail!("{}", crate::t!(
                 format!("FM27 stopte tijdens het starten ({status}). Controleer Steam en open launch.log via Instellingen → Open app-map."),
                 format!("FM27 exited during launch ({status}). Check Steam and open launch.log in Settings → Open app folder.")
             ));
         }
-        if socket_path().exists() && ping() { ready = true; break; }
+        if socket_path().exists()
+            && let Ok(reply) = request_timeout(json!({"cmd":"hello"}), Duration::from_millis(500))
+            && reply["version"] == env!("CARGO_PKG_VERSION") && reply["pid"] == child.id()
+        {
+            ready = true;
+            break;
+        }
         std::thread::sleep(Duration::from_millis(250));
     }
-    std::thread::spawn(move || { let _ = child.wait(); });
+    let _ = writeln!(log, "Module handshake: {}", if ready { "ok" } else { "timeout" });
+    std::thread::spawn(move || {
+        if let Ok(status) = child.wait() { let _ = writeln!(log, "FM exited: {status}"); }
+    });
     if !ready {
         bail!("{}", crate::t!("FM27 draait, maar de module reageert niet. Zie launch.log in de app-map.", "FM27 is running but the module did not respond. See launch.log in the app folder.", "O FM27 está aberto, mas o módulo não respondeu. Veja launch.log na pasta do app."));
     }

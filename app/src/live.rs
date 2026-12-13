@@ -99,6 +99,7 @@ pub struct LiveState {
     /// editorvlaggen van de manager (opdracht `human_flags`)
     pub human_flags: Option<Value>,
     pub training: Option<Outcome>,
+    pub custom: crate::custom::Assignments,
     pub status: String,
     pub status_error: bool,
     pub train_status: String,
@@ -145,6 +146,7 @@ impl Default for LiveState {
             understanding: None,
             human_flags: None,
             training: None,
+            custom: Default::default(),
             status: String::new(),
             status_error: false,
             train_status: String::new(),
@@ -228,6 +230,7 @@ impl LiveState {
     }
 
     fn clear_team(&mut self) {
+        self.custom = Default::default();
         self.invalidate_plan();
         self.squad.clear();
         self.sell = SellState::default();
@@ -464,6 +467,7 @@ impl LiveState {
         }
         let (tx, rx) = mpsc::channel();
         let (eff, settings) = (eff.clone(), settings.clone());
+        let custom = self.custom.clone();
         let _ = only_new;
         let skip: HashSet<NaiveDate> = HashSet::new();
         let ctx2 = ctx.clone();
@@ -472,7 +476,7 @@ impl LiveState {
             // de keuze kan net veranderd zijn: nooit in de kalender van het vorige team schrijven
             let r = select(choice).and_then(|teams| {
                 anyhow::ensure!(selection_matches(&teams, choice), "Select your manager and team again");
-                live_training::run(&eff, &settings, write, &skip)
+                live_training::run(&eff, &settings, write, &skip, &custom)
             }).map_err(|e| format!("{e:#}"));
             let _ = tx.send((write, auto, r));
             ctx2.request_repaint();

@@ -204,6 +204,7 @@ enum Reading {
 }
 
 struct App {
+    schedules: crate::custom::Editor,
     page: Page,
     /// de pagina die het vorige beeld toonde (voor de intrede-animatie)
     shown_page: Option<Page>,
@@ -274,6 +275,14 @@ impl App {
             _ => Page::Overview,
         };
         App {
+            schedules: {
+                let mut editor = crate::custom::Editor::default();
+                if std::env::var_os("FM27_SNAPSHOT").is_some()
+                    && let Some(file) = std::env::var_os("FM27_SCHEDULE") {
+                    editor.import(vec![file.into()]);
+                }
+                editor
+            },
             page,
             shown_page: None,
             eff: crate::load_effectiveness().unwrap_or_default(),
@@ -345,6 +354,7 @@ impl App {
         self.live.wage_input.clear();
         self.live.sell.fee_input.clear();
         self.live.sell.wage_input.clear();
+        self.live.sell.plan = None;
     }
 
     fn poll_rates(&mut self) {
@@ -956,6 +966,19 @@ impl App {
             ui.add_enabled_ui(!self.live.busy() && !self.live.sell_busy(), |ui| self.team_picker(ui, ctx));
         }
 
+        if !self.live.national() {
+            let enabled = !self.live.busy() && !self.live.sell_busy();
+            let changed = ui.add_enabled_ui(enabled, |ui| {
+                self.schedules.show(ui, &mut self.live.custom, self.live.training.as_ref(), connected && self.eff.ready() && !self.edit_mode)
+            }).inner;
+            if changed {
+                self.settings.auto_training = false;
+                self.live.invalidate_plan();
+                self.save_settings();
+                self.live.training(ctx, &self.eff, &self.settings.planner, false, false);
+            }
+            ui.add_space(12.);
+        }
         // ---- statusblok: automatisch bijhouden
         let auto = self.settings.auto_training;
         let accent = if auto && connected && self.eff.ready() && !self.live.read_only() { theme::SUCCESS } else { theme::WARNING };
@@ -2479,7 +2502,7 @@ impl App {
             theme::card(&mut cols[0], |ui| {
                 ui.label(theme::h2(t!("Algemeen", "General", "Geral")));
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(theme::ic(icon::TRANSLATE).color(theme::ACCENT));
                     ui.label(t!("Taal", "Language", "Idioma"));
                     let mut lang = self.settings.lang;
@@ -2490,7 +2513,7 @@ impl App {
                         dirty = true;
                     }
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(theme::ic(icon::COINS).color(theme::ACCENT));
                     ui.label(t!("Valuta", "Currency", "Moeda"));
                     let mut cur = self.settings.currency;
@@ -2500,7 +2523,7 @@ impl App {
                         dirty = true;
                     }
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(theme::ic(icon::COINS).color(theme::ACCENT));
                     let sym = self.sym();
                     ui.label(t!(format!("Koers {sym} per £"), format!("Rate {sym} per £"), format!("Cotação {sym} por £")));
@@ -2532,28 +2555,29 @@ impl App {
                 dirty |= ui.checkbox(&mut self.settings.capture_delay, t!("FM eerst naar voren halen bij uitlezen", "Bring FM to front before reading", "Trazer o FM para frente antes de ler")).changed();
             });
             theme::card(&mut cols[1], |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 ui.label(theme::h2(t!("Planner", "Planner", "Planejador")));
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(t!("Team Bonding onder Buy-In", "Team Bonding below Buy-In", "Coesão da equipa abaixo de Adesão do jogador"));
+                ui.vertical(|ui| {
+                    ui.label(t!("Team Bonding onder Buy-In", "Team Bonding below Buy-In", "Coesão se adesão abaixo de"));
                     dirty |= ui.add(egui::Slider::new(&mut self.settings.planner.bonding_below, 0.0..=100.0).fixed_decimals(0)).changed();
                 });
-                ui.horizontal(|ui| {
-                    ui.label(t!("Standaardsituaties elke (weken, 0 = uit)", "Set pieces every (weeks, 0 = off)", "Bola parada a cada (semanas, 0 = desligado)"));
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(t!("Standaardsituaties elke (weken, 0 = uit)", "Set pieces every (weeks, 0 = off)", "Bola parada (semanas, 0 = não)"));
                     dirty |= ui.add(egui::DragValue::new(&mut self.settings.planner.set_pieces_every).range(0..=8)).changed();
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(t!("Doelen bijstellen elke (weken)", "Re-target every (weeks)", "Redefinir alvos a cada (semanas)"));
                     dirty |= ui.add(egui::DragValue::new(&mut self.settings.planner.replan_every_weeks).range(1..=8)).changed();
                 });
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(t!("Rust", "Rest", "Descanso"));
                     use planner::Load;
                     dirty |= theme::segmented(
                         ui,
                         &mut self.settings.planner.load,
-                        &[(Load::Light, t!("Meer rust", "More rest", "Mais descanso")), (Load::Balanced, t!("Gebalanceerd", "Balanced", "Equilibrado")), (Load::Intense, t!("Minder rust", "Less rest", "Menos descanso"))],
+                        &[(Load::Light, t!("Meer rust", "More rest", "Mais")), (Load::Balanced, t!("Gebalanceerd", "Balanced", "Equilibrado")), (Load::Intense, t!("Minder rust", "Less rest", "Menos"))],
                     );
                 });
                 ui.add(
@@ -2595,7 +2619,7 @@ impl App {
                     ui.label(theme::dim(&self.live.build));
                 }
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let mut on = self.live.allow_untested;
                     let enabled = self.live.connected && self.live.untested_build && !self.live.busy() && !self.live.sell_busy();
                     if ui.add_enabled_ui(enabled, |ui| theme::toggle(ui, &mut on)).inner.changed() {
@@ -2617,7 +2641,7 @@ impl App {
                     } else {
                         (theme::WARNING, t!("Niet-geteste FM-versie: alleen lezen.", "Untested FM build: read-only.", "Versão do FM não testada: só leitura."))
                     };
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         theme::status_dot(ui, c);
                         ui.label(RichText::new(txt).color(theme::TEXT));
                     });
@@ -2631,7 +2655,7 @@ impl App {
             ui.label(theme::dim(format!("Export: {}", export::output_dir().display())));
             ui.label(theme::dim(format!("{}: {}", t!("Instellingen", "Settings", "Configurações"), crate::data_dir().display())));
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if theme::button(ui, icon::EXPORT, t!("Open exportmap", "Open export folder", "Abrir pasta de exportação"), true).clicked() {
                     let _ = std::fs::create_dir_all(export::output_dir());
                     open_path(&export::output_dir());
@@ -2687,6 +2711,12 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 return;
             }
+        }
+        let files = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone())
+            .filter(|p| p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("fmf"))).collect::<Vec<_>>());
+        if !files.is_empty() {
+            self.schedules.import(files);
+            self.page = Page::Training;
         }
         self.snapshot(ctx);
         self.poll_analysis(ctx);

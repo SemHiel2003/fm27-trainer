@@ -78,6 +78,8 @@ live on the Mac; on Windows only in simulation so far.
 
 **Planning and export.** Week and season plans as HTML (printable), CSV and JSON, even without the live module.
 
+**Custom training weeks.** Drop an FM27 training schedule onto the window or choose **Training → Import .fmf**. [Assign individual weeks or repeat an ordered list](docs/GUIDE.md#import-a-club-training-schedule).
+
 **English, Dutch and Portuguese.** Follows your system language; switch any time in the sidebar. Money can be shown in euro or Brazilian real (Settings → Currency).
 
 ## Install
@@ -90,10 +92,10 @@ Step by step, with what to do when the app does not connect: **[Getting started 
 | macOS 13+ | [Universal DMG](https://github.com/SemHiel2003/fm27-trainer/releases/latest/download/FM27-Trainer-macOS.dmg) | Drag to Applications, open Steam, quit FM and use **Start FM with module**. |
 | Linux | [Steam Proton package](https://github.com/SemHiel2003/fm27-trainer/releases/latest/download/FM27-Trainer-Linux-Proton.tar.gz) | Follow the [Linux guide](docs/LINUX.md) for the launcher and screen reader. |
 
-**Version 0.2.9** recognises FM 27.2.0 on Steam (27154886) and PC Game Pass (0.9.2667.0).
+**Version 0.2.10** recognises FM 27.2.0 on Steam (27154886) and PC Game Pass (0.9.2667.0).
 These builds start read-only pending live save testing. Check your team, date and squad and back up your
 save before enabling changes for this connection under *Settings → Live in FM*. Xbox console and Cloud
-Gaming are unsupported. See the [release notes](docs/releases/v0.2.9.md) for the test scope.
+Gaming are unsupported. See the [release notes](docs/releases/v0.2.10.md) for the test scope.
 
 Review and confirm incomplete readings before applying training. You can rotate ball work and add
 individual development in Settings. National managers have access to training with international sessions.

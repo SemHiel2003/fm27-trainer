@@ -28,6 +28,26 @@ Follow the [Proton guide](LINUX.md) to start the trainer with FM in the same Ste
 4. The December Steam 27154886 and PC Game Pass 0.9.2667.0 profiles start **read-only** pending live testing. To test edits, first back up the save, then enable **Allow changes on an untested FM build** under Settings → Live in FM. This permission lasts for the current connection. If anything looks wrong, leave it off.
 5. Choose **Apply training now**. Only future days are eligible. FM may refresh its calendar after Continue. Automatic training checks the date every eight seconds and rechecks the plan after two minutes on the same date. Save in FM only after checking your changes.
 
+## Import a club training schedule
+
+On **Training**, select **Import .fmf** or drop one or more FM27 training schedules onto the window. Tactics, filters, unsupported training codes and malformed archives are rejected. The trainer reads the training week in memory and leaves the original file alone. Importing by itself does not change your selection or write to the game.
+
+![A custom week](images/custom-schedules.png)
+
+Complete your Breakdown on Overview, connect to the club, and preview the calendar. Select a schedule from the list. Untick any slots that should stay as FM scheduled them. Choose a starting week and one of the following options.
+
+- **Assign** sets a specific week or a block of 1–52 calendar weeks.
+- **Set as default** repeats the selected schedule from that week.
+- **Repeat list** cycles through the list from that week. Use the arrows to put the schedules in order. The cycle follows calendar dates, including rest weeks. It does not restart after Continue.
+
+Specific assignments override the default or rotation. Unassigned weeks use the normal planner. The day before and after a match can follow the planner instead of the imported week. Full rest weeks, today, past days, fixtures, travel and blocked slots always stay with FM. National teams use the international planner.
+
+Assignments take a snapshot of the selected slots. Assign again after editing. A change to the active schedule pauses automatic training and refreshes the preview. Check it before applying training. **Reset to planner** clears assignments for future plans. It does not undo sessions already applied. Assignments clear when changing team or disconnecting. Imported templates stay in the list until removed or the trainer closes.
+
+## Currency and language
+
+Choose English, Dutch or Portuguese from the sidebar. Under **Settings → Currency**, choose EUR or BRL and enter a rate per pound. **Refresh online** fetches rates on request. Check conversions before committing transfers. Unsubmitted amounts are cleared when the currency or rate changes.
+
 ## Troubleshooting
 
 | Symptom | What to check |
@@ -42,4 +62,4 @@ Follow the [Proton guide](LINUX.md) to start the trainer with FM in the same Ste
 
 ## Reporting a problem
 
-Include the trainer version, OS, store, FM build from Settings, game date, team type and exact error in a [GitHub issue](https://github.com/SemHiel2003/fm27-trainer/issues) or forum reply. For connection issues check `connection.log`. For incorrect readings look for `last-breakdown.png` and `last-analysis.txt` under **Settings → Open app folder**. Remove private details before sharing logs or screenshots. There is no need to post a save publicly.
+Include the trainer version, OS, store, FM build from Settings, game date, team type and exact error in a [GitHub issue](https://github.com/SemHiel2003/fm27-trainer/issues) or forum reply. For connection issues check `connection.log` immediately after the failure. The manager check counts include repeated attempts. The finance field names the failed validation, without disclosing budget values. Compare logs after each load if only one save fails. For incorrect readings look for `last-breakdown.png` and `last-analysis.txt` under **Settings → Open app folder**. Remove private details before sharing logs or screenshots. There is no need to post a save publicly.

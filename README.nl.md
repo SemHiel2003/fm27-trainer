@@ -56,6 +56,8 @@ in FM's trainingskalender, week na week.
   passen. De scores zijn een eigen inschatting van de app; er verandert niets in FM. Live nagekeken op de Mac, op
   Windows tot nu toe alleen in simulatie.
 - **Planning en export.** Week- en seizoensplan als HTML (printbaar), CSV en JSON, ook zonder module.
+- **Eigen trainingsschema’s.** Sleep een FM27-schema naar de app of kies **Training → Importeer .fmf**. Wijs één of meer weken toe of laat een reeks schema’s herhalen. [Uitleg](docs/GUIDE.md#import-a-club-training-schedule).
+
 - **Nederlands, Engels en [Portugees](README.pt.md).** Volgt de taal van je systeem; wisselen kan altijd in de zijbalk.
 
 ## Installeren
@@ -68,7 +70,7 @@ Stap voor stap, met wat je doet als de app niet verbindt: **[Aan de slag (Engels
 | macOS 13+ | [Universele DMG](https://github.com/SemHiel2003/fm27-trainer/releases/latest/download/FM27-Trainer-macOS.dmg) | Sleep naar Apps, open Steam, sluit FM en kies **Start FM met module** in de trainer. |
 | Linux | [Steam Proton-pakket](https://github.com/SemHiel2003/fm27-trainer/releases/latest/download/FM27-Trainer-Linux-Proton.tar.gz) | Volg de [Linux-handleiding](docs/LINUX.md) voor de Steam-startoptie en schermherkenning. |
 
-**Versie 0.2.9** herkent FM 27.2.0 op Steam (27154886) en PC Game Pass (0.9.2667.0).
+**Versie 0.2.10** herkent FM 27.2.0 op Steam (27154886) en PC Game Pass (0.9.2667.0).
 Deze builds beginnen in de leesmodus. Controleer eerst je team, datum en selectie en maak een back-up.
 Via *Instellingen → Live in FM* kun je wijzigingen toestaan voor de huidige verbinding. Live-gebruik op
 deze builds moet nog in echte saves worden getest. Xbox-console en Cloud Gaming worden niet ondersteund.

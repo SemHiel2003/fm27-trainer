@@ -2,6 +2,8 @@
 
 mod agent;
 mod export;
+mod custom;
+mod fmf;
 mod fmterms;
 mod gui;
 mod i18n;
@@ -81,6 +83,11 @@ fn cli(args: &[String]) -> Result<bool> {
             vision::vision_worker(args.get(2).map(String::as_str))?;
             Ok(true)
         }
+        Some("schedule") => {
+            let schedule = fmf::read(Path::new(args.get(2).context("Expected an FM27 .fmf training schedule")?))?;
+            println!("{}", serde_json::json!({"name":schedule.name,"days":schedule.days}));
+            Ok(true)
+        }
         Some("analyze") => {
             let (a, lines) = match args.get(2).filter(|a| !a.starts_with("--")) {
                 Some(p) => vision::analyze_file(Path::new(p))?,
@@ -157,7 +164,7 @@ fn cli(args: &[String]) -> Result<bool> {
         Some("train") => {
             let eff = load_effectiveness().context("nog geen uitgelezen waarden")?;
             let write = args.iter().any(|a| a == "--write");
-            let o = live_training::run(&eff, &planner::PlannerSettings::default(), write, &Default::default())?;
+            let o = live_training::run(&eff, &planner::PlannerSettings::default(), write, &Default::default(), &Default::default())?;
             println!("spel-datum {:?}, {} dagen geschreven", o.today, o.written_days);
             for w in &o.weeks {
                 println!("week {} ({}W, {})", w.start, w.matches, w.focus);
@@ -174,7 +181,7 @@ fn cli(args: &[String]) -> Result<bool> {
             Ok(true)
         }
         Some("help" | "-h" | "--help") => {
-            println!("fm27-trainer            start de app\nfm27-trainer analyze [png] [--ocr] [--save]\nfm27-trainer year [JJJJ-MM-DD]");
+            println!("fm27-trainer            start de app\nfm27-trainer analyze [png] [--ocr] [--save]\nfm27-trainer year [JJJJ-MM-DD]\nfm27-trainer schedule <training.fmf>");
             Ok(true)
         }
         _ => Ok(false),

@@ -57,6 +57,8 @@ combinam mais com cada jogador. As notas são estimativas do próprio app; nada 
 
 **Planejamento e exportação.** Planos semanais e da temporada em HTML (imprimível), CSV e JSON, mesmo sem o módulo.
 
+**Planos personalizados.** Arraste um plano do FM27 para a janela ou escolha **Treino → Importar .fmf**. Atribua uma ou várias semanas ou repita uma sequência de planos. [Guia](docs/GUIDE.md#import-a-club-training-schedule).
+
 **Português, inglês e holandês.** Segue o idioma do sistema; troque quando quiser na barra lateral. Valores em real ou euro, com a cotação atual (Configurações → Moeda).
 
 ## Instalação

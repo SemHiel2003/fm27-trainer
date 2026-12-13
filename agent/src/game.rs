@@ -583,19 +583,45 @@ fn nation_code(container: u64) -> Option<String> {
 }
 
 fn check_chain(h: u64) -> Option<Chain> {
+    check_candidate(h, &mut Search::default())
+}
+
+// Keep only aggregate diagnostics. Do not copy addresses, names or financial values into logs.
+#[derive(Default)]
+struct Search {
+    candidates: usize,
+    contracts: usize,
+    teams: usize,
+    clubs: usize,
+    finance: Option<&'static str>,
+}
+
+fn check_candidate(h: u64, search: &mut Search) -> Option<Chain> {
+    search.candidates += 1;
     let l = layout();
     let addr = h + l.staff_contract + l.human_shift;
-    let check = |contract: u64, national_only: bool| {
+    let mut check = |contract: u64, national_only: bool| {
         if !mem::is_ptr(contract) || mem::u64_at(contract + CONTRACT_OWNER)? != h + l.staff_identity + l.human_shift {
             return None;
         }
+        search.contracts += 1;
         let team = mem::u64_at(contract + CONTRACT_TEAM).filter(|p| mem::is_ptr(*p))?;
+        search.teams += 1;
         let club = mem::u64_at(team + TEAM_CLUB).filter(|p| mem::is_ptr(*p))?;
+        search.clubs += 1;
         let finance = if nation_code(club).is_some() && club_teams(club).contains(&team) {
             None
         } else {
             if national_only { return None; }
-            Some(mem::u64_at(club + CLUB_FINANCE).filter(|p| mem::is_ptr(*p) && finance_looks_real(*p))?)
+            let Some(finance) = mem::u64_at(club + CLUB_FINANCE).filter(|p| mem::is_ptr(*p)) else {
+                search.finance = Some("unavailable");
+                return None;
+            };
+            if let Err(reason) = validate_finance(finance) {
+                search.finance = Some(reason);
+                return None;
+            }
+            Some(finance)
         };
         Some(Chain { human: h, contract, team, club, finance })
     };
@@ -607,26 +633,27 @@ fn check_chain(h: u64) -> Option<Chain> {
 }
 
 pub(crate) fn finance_looks_real(f: u64) -> bool {
-    // De verkorte CLUB_FINANCE_BASE heeft geen budgetvelden.
+    validate_finance(f).is_ok()
+}
+
+fn validate_finance(f: u64) -> Result<(), &'static str> {
     if rtti::class_name(f).is_some_and(|s| rtti::demangle(&s) != "db::CLUB_FINANCE") {
-        return false;
+        return Err("unsupported finance layout");
     }
-    let corp = FIN_CORPORATE.iter().filter_map(|o| mem::u8_at(f + o)).find(|c| (1..=20).contains(c));
-    let (Some(tp), Some(corp), Some(_tb), Some(wb), Some(twb)) = (
-        mem::f32_at(f + FIN_TICKET),
-        corp,
-        mem::i32_at(f + FIN_TRANSFER),
-        mem::i32_at(f + FIN_WAGE),
-        mem::i32_at(f + FIN_TOTAL_WAGE),
-    ) else {
-        return false;
-    };
-    // Een club kan na een transfer een negatief resterend budget hebben (#18).
-    tp.is_finite() && (0.0..=1000.0).contains(&tp) && (1..=20).contains(&corp) && wb >= 0 && twb >= 0
+    let ticket = mem::f32_at(f + FIN_TICKET).ok_or("ticket read")?;
+    if !(0.0..=1000.0).contains(&ticket) { return Err("ticket range"); }
+    if !FIN_CORPORATE.iter().filter_map(|o| mem::u8_at(f + o)).any(|n| (1..=20).contains(&n)) {
+        return Err("corporate facilities");
+    }
+    // A transfer can leave a negative remaining budget. Require a readable value, not a positive one.
+    mem::i32_at(f + FIN_TRANSFER).ok_or("transfer budget read")?;
+    if mem::i32_at(f + FIN_WAGE).ok_or("wage read")? < 0 { return Err("wage range"); }
+    if mem::i32_at(f + FIN_TOTAL_WAGE).ok_or("total wage read")? < 0 { return Err("total wage range"); }
+    Ok(())
 }
 
 /// Zoekt de manager via de vtables van db::HUMAN_NON_PLAYER (RTTI).
-fn humans_via_rtti(img: &mem::Image) -> Vec<Chain> {
+fn humans_via_rtti(img: &mem::Image, search: &mut Search) -> Vec<Chain> {
     let vts = with_state(|s| s.human_vtables.clone());
     let vts = if vts.is_empty() {
         let v = rtti::vtables_of(img, &rtti::decorated("db", "HUMAN_NON_PLAYER"));
@@ -638,11 +665,11 @@ fn humans_via_rtti(img: &mem::Image) -> Vec<Chain> {
     if vts.is_empty() {
         return Vec::new();
     }
-    rtti::instances(&vts, 64).into_iter().filter_map(check_chain).collect()
+    rtti::instances(&vts, 64).into_iter().filter_map(|h| check_candidate(h, search)).collect()
 }
 
 /// Zoekt de manager in de staflijst van het spel (vaste plek per build, of zelf opgezocht).
-fn humans_via_staff(img: &mem::Image) -> Vec<Chain> {
+fn humans_via_staff(img: &mem::Image, search: &mut Search) -> Vec<Chain> {
     let read = || {
         let pair = statics(img)?.staff;
         let (begin, end) = (mem::u64_at(pair)?, mem::u64_at(pair + 8)?);
@@ -656,7 +683,7 @@ fn humans_via_staff(img: &mem::Image) -> Vec<Chain> {
         .chunks_exact(8)
         .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
         .filter(|p| mem::is_ptr(*p)) // lege plekken overslaan
-        .filter_map(check_chain)
+        .filter_map(|h| check_candidate(h, search))
         .collect()
 }
 
@@ -666,7 +693,7 @@ fn humans_via_staff(img: &mem::Image) -> Vec<Chain> {
 /// op Game Pass 0.9.2435.0 gemeten op +0x18, met één element. Elk (begin, end)-paar in het begin
 /// van het object dat op een korte pointerlijst lijkt, wordt geprobeerd; `check_chain` beslist.
 /// Gevonden en aangeleverd door arhxmmmmm (fork forked-fm27-trainer, MIT).
-fn humans_via_manager_list(img: &mem::Image) -> Vec<Chain> {
+fn humans_via_manager_list(img: &mem::Image, search: &mut Search) -> Vec<Chain> {
     let vts = match with_state(|s| s.manager_vtables.clone()) {
         Some(v) => v,
         None => {
@@ -686,7 +713,7 @@ fn humans_via_manager_list(img: &mem::Image) -> Vec<Chain> {
                 continue;
             }
             let Some(list) = mem::read_bytes(begin, (end - begin) as usize) else { continue };
-            let found: Vec<Chain> = list.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).filter(|p| mem::is_ptr(*p)).filter_map(check_chain).collect();
+            let found: Vec<Chain> = list.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).filter(|p| mem::is_ptr(*p)).filter_map(|h| check_candidate(h, search)).collect();
             if !found.is_empty() {
                 return found;
             }
@@ -704,16 +731,25 @@ fn humans() -> Result<Vec<Chain>, String> {
     }
     with_state(|s| s.humans = None);
     let img = mem::game_plugin().ok_or("game_plugin niet geladen (laadt FM nog?) / game_plugin not loaded yet")?;
-    let or = |a: Vec<Chain>, f: &dyn Fn() -> Vec<Chain>| if a.is_empty() { f() } else { a };
-    // op Windows eerst de staflijst (geen RTTI nodig), op de Mac eerst de geteste RTTI-weg
+    let mut search = Search::default();
     let mut found = match mem::abi() {
-        Abi::Msvc => or(or(humans_via_staff(&img), &|| humans_via_rtti(&img)), &|| humans_via_manager_list(&img)),
-        Abi::Itanium => or(humans_via_rtti(&img), &|| humans_via_staff(&img)),
+        Abi::Msvc => humans_via_staff(&img, &mut search),
+        Abi::Itanium => humans_via_rtti(&img, &mut search),
     };
+    if found.is_empty() {
+        found = match mem::abi() {
+            Abi::Msvc => humans_via_rtti(&img, &mut search),
+            Abi::Itanium => humans_via_staff(&img, &mut search),
+        };
+    }
+    if found.is_empty() && mem::abi() == Abi::Msvc {
+        found = humans_via_manager_list(&img, &mut search);
+    }
     let mut seen = std::collections::HashSet::new();
     found.retain(|c| seen.insert(c.human));
     if found.is_empty() {
-        return Err("Geen manager gevonden. Laad een save met een club of nationale ploeg. / No manager found. Load a club or national team save.".into());
+        return Err(format!("Geen manager gevonden. Laad een save met een club of nationale ploeg. / No manager found. Load a club or national team save. [checks={} contracts={} teams={} clubs={} finance={}]",
+            search.candidates, search.contracts, search.teams, search.clubs, search.finance.unwrap_or("not reached")));
     }
     with_state(|s| s.humans = Some((std::time::Instant::now(), found.iter().map(|c| c.human).collect())));
     Ok(found)

@@ -59,6 +59,15 @@ fn plan_day(cur: [u16; 3], slots: &[String; 3], national: bool) -> Option<[u16; 
     Some(next)
 }
 
+fn planned_day(cur: [u16; 3], planner: &[String; 3], custom: Option<&[Option<u16>; 3]>, national: bool) -> Option<[u16; 3]> {
+    if !national && let Some(sessions) = custom {
+        // An unchecked slot stays as FM set it. Apply the planner's session allowlist and day guards too.
+        let slots = sessions.map(|s| s.and_then(model::session_by_code).unwrap_or_default().to_owned());
+        return plan_day(cur, &slots, false);
+    }
+    plan_day(cur, planner, national)
+}
+
 #[derive(serde::Deserialize)]
 struct Calendar {
     today: Value,
@@ -97,8 +106,16 @@ fn kind_for(start: NaiveDate) -> WeekKind {
 /// geplande sessies op (en een beetje verval voor wat niet getraind is), zodat de focus over de weken
 /// meeschuift in plaats van elke week dezelfde drie gebieden te trainen. Rustweken ("Full Week of
 /// Rest") blijven van FM.
-pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &HashSet<NaiveDate>) -> Result<Outcome> {
+pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &HashSet<NaiveDate>, custom: &crate::custom::Assignments) -> Result<Outcome> {
     let data = agent::request(json!({"cmd": "training_weeks"})).context("training calendar")?;
+    plan_calendar(data, eff, settings, write, skip, custom, agent::request)
+}
+
+fn plan_calendar(
+    data: Value, eff: &Effectiveness, settings: &PlannerSettings, write: bool,
+    skip: &HashSet<NaiveDate>, custom: &crate::custom::Assignments,
+    mut submit: impl FnMut(Value) -> Result<Value>,
+) -> Result<Outcome> {
     let Calendar { today, national, weeks } = serde_json::from_value(data).context("invalid training calendar")?;
     let today = fm_date(&today).context("game date")?;
     anyhow::ensure!(!weeks.is_empty(), "FM returned an empty calendar");
@@ -140,12 +157,16 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
         let next_mon = weeks.get(i + 1).is_some_and(|w| fm_date(&w.start) == Some(*start + Duration::days(7)) && w.days[0].contains(&500));
         let cw = CalendarWeek { start: *start, kind: kind_for(*start), matches, note: String::new() };
         let plan = planner::plan_week(&cw, prev_sun, next_mon, &proj, &settings, i as u32 + 1);
+        let imported = if national { None } else { custom.get(*start) };
         let mut planned = cur.clone();
         let mut editable = [false; 7];
         for d in 0..7 {
             let date = *start + Duration::days(d as i64);
             if date > today {
-                if let Some(next) = plan_day(cur[d], &plan.days[d].slots, national) {
+                let around_match = (if d == 0 { prev_sun } else { matches[d - 1] })
+                    || (if d == 6 { next_mon } else { matches[d + 1] });
+                let slots = imported.filter(|_| !(custom.match_rhythm && around_match)).map(|week| &week.days[d]);
+                if let Some(next) = planned_day(cur[d], &plan.days[d].slots, slots, national) {
                     editable[d] = true;
                     planned[d] = next;
                 }
@@ -175,7 +196,7 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
                 "start": {"year": start.year(), "doy": start.ordinal()},
                 "days": planned,
             });
-            let r = agent::request(req).with_context(|| format!("week van {start} schrijven"))?;
+            let r = submit(req).with_context(|| format!("week van {start} schrijven"))?;
             written = r.get("days").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
             out.written_days += written;
         }
@@ -184,7 +205,7 @@ pub fn run(eff: &Effectiveness, settings: &PlannerSettings, write: bool, skip: &
             name,
             rest: false,
             matches: matches.iter().filter(|m| **m).count(),
-            focus: plan.focus.to_string(),
+            focus: imported.map(|s| s.name.clone()).unwrap_or_else(|| plan.focus.to_string()),
             current: cur.clone(),
             planned,
             editable,
@@ -242,6 +263,59 @@ pub fn long(code: u16) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_preview_matches_submission_and_skips_rest_and_today() {
+        let start = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        let mut days = [[301,302,300];7];
+        days[2] = [500,300,300];
+        days[3] = [402,300,300];
+        days[4][1] = 600;
+        let calendar = json!({
+            "today":{"year":2026,"doy":start.ordinal()},
+            "weeks":[
+                {"start":{"year":2026,"doy":start.ordinal()},"days":days,"addr":"first"},
+                {"start":{"year":2026,"doy":start.ordinal()+7},"days":days,"name":"Full Week of Rest","addr":"rest"}
+            ]
+        });
+        let mut custom = crate::custom::Assignments::default();
+        custom.set_weeks(start, 2, &crate::fmf::Schedule {name:"C1".into(),days:[[Some(201),Some(202),None];7]});
+        let run = |write, custom:&crate::custom::Assignments, calls:&mut Vec<Value>| {
+            plan_calendar(calendar.clone(), &Effectiveness::default(), &PlannerSettings::default(), write,
+                &HashSet::new(), custom, |req| {calls.push(req);Ok(json!({"days":4}))}).unwrap()
+        };
+        let mut calls = vec![];
+        let preview = run(false,&custom,&mut calls);
+        assert!(calls.is_empty());
+        let week = &preview.weeks[0];
+        assert_eq!(week.focus,"C1");
+        assert_eq!(week.planned[0], days[0]);
+        assert_eq!(week.planned[1], [201,202,300]);
+        assert_eq!(week.planned[2..4], days[2..4]);
+        assert_eq!(week.planned[4], [201,600,300]);
+        assert_eq!(preview.weeks[1].planned,days);
+        assert_eq!(run(true,&custom,&mut calls).written_days,4);
+        assert_eq!(calls.len(),1);
+        assert_eq!(calls[0]["days"], json!(week.planned));
+        assert_eq!(calls[0]["original"], json!(days));
+        custom.match_rhythm=true;
+        let around=run(false,&custom,&mut calls);
+        let planner=run(false,&Default::default(),&mut calls);
+        assert_eq!(around.weeks[0].planned[1],planner.weeks[0].planned[1]);
+    }
+
+    #[test]
+    fn imported_days_keep_fm_choices_and_match_protections() {
+        let custom = [Some(201), None, Some(203)];
+        let slots = ["Rest".into(), "Recovery".into(), "Rest".into()];
+        let day = |cur| planned_day(cur, &slots, Some(&custom), false);
+        assert_eq!(day([300, 301, 600]), Some([201, 301, 600]));
+        assert_eq!(day([300, 402, 300]), None);
+        assert_eq!(day([300, 500, 300]), None);
+        assert_eq!(day([300, 900, 300]), None);
+        assert_eq!(planned_day([305;3], &slots, Some(&custom), true), Some([305,306,305]));
+        assert_eq!(planned_day([300;3], &slots, None, false), Some([300,301,300]));
+    }
 
     #[test]
     fn calendar_respects_blocked_slots_and_international_sessions() {
