@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="docs/images/icon.png" width="112" height="112" alt="FM27 Trainer icon">
+  <img src="docs/images/forum-header.png" width="100%" alt="FM27 Trainer · Train your weakest areas">
 </p>
-
-<h1 align="center">FM27 Trainer</h1>
 
 <p align="center">
   <strong>Read your Tactical Effectiveness, let the app train your weakest areas,<br>
@@ -29,7 +27,7 @@
 <p align="center">
   <img src="docs/images/overview.png" alt="FM27 Trainer 0.2.9 · Tactical Effectiveness" width="95%">
 </p>
-<h2 align="center"><a href="https://ko-fi.com/semhiel">♥  Support FM27 Trainer on Ko-fi</a></h2>
+<p align="center"><a href="https://ko-fi.com/semhiel"><img src="docs/images/ko-fi.png" width="312" alt="Donate on Ko-fi"></a></p>
 
 ---
 
